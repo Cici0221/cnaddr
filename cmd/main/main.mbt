@@ -3,8 +3,8 @@ const USAGE : String =
   #|cnaddr: recognize the province, city and county in Chinese addresses
   #|
   #|usage:
-  #|  cnaddr [--extract] <text>...
-  #|  cnaddr [--extract] --file <path>
+  #|  cnaddr [--extract] [--json] <text>...
+  #|  cnaddr [--extract] [--json] --file <path>
   #|
   #|Each result is one tab-separated line:
   #|  province  city  county  adcode  detail
@@ -12,6 +12,7 @@ const USAGE : String =
   #|
   #|options:
   #|  --extract   find every address in each text instead of one per text
+  #|  --json      print each result as one JSON object with all fields
   #|  --file      read one text per line from a file
   #|
 
@@ -32,6 +33,7 @@ fn render(address : @cnaddr.Address) -> String {
 ///|
 fn main {
   let mut extract = false
+  let mut json = false
   let mut file : String? = None
   let texts : Array[String] = []
   for remaining = @env.args()[1:] {
@@ -43,6 +45,10 @@ fn main {
       }
       ["--extract", .. rest] => {
         extract = true
+        continue rest
+      }
+      ["--json", .. rest] => {
+        json = true
         continue rest
       }
       ["--file", path, .. rest] => {
@@ -62,13 +68,18 @@ fn main {
     println(USAGE)
     return
   }
+  let show = (address : @cnaddr.Address) => {
+    if json {
+      println(ToJson::to_json(address).stringify())
+    } else {
+      println(render(address))
+    }
+  }
   for text in texts {
     if extract {
-      for address in @cnaddr.extract(text) {
-        println(render(address))
-      }
+      @cnaddr.extract(text).each(show)
     } else {
-      println(render(@cnaddr.parse(text)))
+      show(@cnaddr.parse(text))
     }
   }
 }

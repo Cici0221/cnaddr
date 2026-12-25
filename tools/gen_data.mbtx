@@ -337,6 +337,31 @@ async fn prior_rows(current : Array[(String, String)]) -> Array[String] {
 }
 
 ///|
+/// One row per county: `county:` followed by its towns as three digits and
+/// a name each, separated by commas. Grouping keeps the table to a few
+/// thousand lines instead of one per town.
+async fn town_rows(current : Array[(String, String)]) -> Array[String] {
+  let in_force = Map::from_array(current)
+  let by_county : Map[String, Array[String]] = Map([])
+  for i, line in @fs.read_lines("data/towns.csv") {
+    if i == 0 || line.trim().length() == 0 {
+      continue
+    }
+    guard columns(line) is [adcode, name] && adcode.length() == 9 else {
+      fail("data/towns.csv line \{i + 1}: expected `adcode,name`: \{line}")
+    }
+    let county = adcode[0:6].to_owned()
+    guard in_force.contains(county) else {
+      fail("data/towns.csv line \{i + 1}: \{county} is not in force")
+    }
+    by_county.get_or_init(county, () => []).push("\{adcode[6:9]}\{name}")
+  }
+  let counties = by_county.keys().collect()
+  counties.sort_by_key(county => county)
+  counties.map(county => "\{county}:\{by_county[county].join(",")}")
+}
+
+///|
 /// Regenerates the MoonBit data tables from the files in `data/`.
 ///
 /// Run from the module root: `moonx tools/gen_data.mbtx`.
@@ -353,6 +378,12 @@ fn main {
     "history_table",
     "data/division_history.csv",
     history_rows(current),
+  )
+  write_table(
+    "towns/towns_table.mbt",
+    "towns_table",
+    "data/towns.csv",
+    town_rows(current),
   )
   write_table(
     "name_priors_table.mbt",

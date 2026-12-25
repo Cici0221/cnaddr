@@ -103,3 +103,35 @@ test "an added place only counts below the region it lies in" {
     ),
   )
 }
+
+///|
+test "a hint can name a place by its nine-digit code" {
+  let gazetteer = @cnaddr.Gazetteer::standard().with_places([
+    { adcode: "320106901", name: "创业园", },
+    { adcode: "320102901", name: "创业园", },
+  ])
+  let town = (hints : Map[String, String]) => {
+    @cnaddr.parse("南京市创业园8号楼", gazetteer~, hints~)
+    .adcode()
+    .unwrap_or("-")
+  }
+  // Two places in the city share the name, so neither is taken by default.
+  inspect(
+    town(Map([])),
+    content=(
+      #|320100
+    ),
+  )
+  inspect(
+    town({ "创业园": "320102901" }),
+    content=(
+      #|320102901
+    ),
+  )
+  inspect(
+    town({ "创业园": "320106901" }),
+    content=(
+      #|320106901
+    ),
+  )
+}

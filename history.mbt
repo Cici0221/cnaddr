@@ -33,6 +33,34 @@ let retired_records : Array[Retired] = {
 }
 
 ///|
+/// Whether the retired name can stand for a place in an address.
+///
+/// A divided region is reported as the region directly above its parts: the
+/// city for 邯郸县, the municipality for 渝北区. When the parts ended up in
+/// different cities, only the province is above them all, and reading the
+/// name as that province would say nothing useful, so the name is not
+/// matched. Its code still resolves through `successors`.
+fn Retired::names_a_place(self : Retired) -> Bool {
+  self.parts.all(part => {
+    part.parent().map(p => p.adcode) == Some(self.target.adcode)
+  })
+}
+
+///|
+/// Every retired name and code on record, in the order of the data file.
+///
+/// ```mbt check
+/// test {
+///   let all = @cnaddr.former_records()
+///   inspect(all.length(), content="3539")
+///   assert_true(all.all(f => !@cnaddr.successors(f.adcode).is_empty()))
+/// }
+/// ```
+pub fn former_records() -> Array[FormerName] {
+  retired_records.map(record => record.former)
+}
+
+///|
 /// Positions in `retired_records` by retired code. A code can have had
 /// several names, so there may be more than one.
 let retired_by_code : Map[String, Array[Int32]] = {
@@ -86,8 +114,9 @@ pub fn successors(adcode : StringView) -> Array[Region] {
 }
 
 ///|
-/// The names and codes that used to stand for this region, oldest first.
-/// Only names that map to this region alone are listed.
+/// The retired names and codes whose whole area is part of this region
+/// today, oldest first: its own earlier names, and regions merged into it,
+/// as 闸北区 was into 静安区. Divided regions are not listed.
 ///
 /// ```mbt check
 /// test {
@@ -111,6 +140,31 @@ pub fn Region::former_names(self : Region) -> Array[FormerName] {
   })
   found.sort_by_key(f => (f.from, f.until))
   found
+}
+
+///|
+/// The one region in force to report for this retired name.
+///
+/// Unlike `resolve_code`, this tells apart the different names a reused
+/// code had: 132201 was 邢台市 until 1983 and 南宫市 from 1986.
+///
+/// ```mbt check
+/// test {
+///   let today = (name : String) => {
+///     @cnaddr.former_records()
+///     .filter(f => f.adcode == "132201" && f.name == name)
+///     .map(f => f.today().map(r => r.name).unwrap_or("-"))
+///   }
+///   json_inspect(today("邢台市"), content=["邢台市"])
+///   json_inspect(today("南宫市"), content=["南宫市"])
+/// }
+/// ```
+pub fn FormerName::today(self : FormerName) -> Region? {
+  retired_by_code
+  .get_or_default(self.adcode, [])
+  .map(i => retired_records[i])
+  .search_by(record => record.former == self)
+  .map(i => retired_records[retired_by_code[self.adcode][i]].target)
 }
 
 ///|

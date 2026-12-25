@@ -50,8 +50,11 @@ pub fn Gazetteer::standard() -> Gazetteer {
 /// A gazetteer that also knows `places`, each directly below the county or
 /// city its code starts with. The receiver is left unchanged.
 ///
-/// A place name only counts where it follows the region it lies in, so
-/// adding places never changes how other text is read.
+/// A place name only counts where it follows the region it lies in, so a
+/// place never turns unrelated text into an address. It can change how the
+/// names around it are read: the place decides which of several same-named
+/// districts is meant, and a repeated name before it is no longer left in
+/// the detail.
 ///
 /// ```mbt check
 /// test {

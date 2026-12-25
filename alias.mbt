@@ -113,17 +113,24 @@ fn aliases_of(region : Region) -> Array[Alias] {
   }
   let out = [Alias::new(name, Always)]
   match region.level {
-    Province =>
-      match special_province_aliases.get(name) {
-        Some(bare) => out.push(Alias::new(bare, Short))
+    Province => {
+      let bare = match special_province_aliases.get(name) {
+        Some(bare) => Some(bare)
         None =>
-          for suffix in ["特别行政区", "自治区", "省", "市"] {
-            if name.strip_suffix(suffix) is Some(bare) {
-              out.push(Alias::new(bare, Short))
-              break
-            }
-          }
+          ["特别行政区", "自治区", "省", "市"]
+          .iter()
+          .filter_map(suffix => name.strip_suffix(suffix))
+          .head()
+          .map(rest => rest.to_owned())
       }
+      if bare is Some(bare) {
+        out.push(Alias::new(bare, Short))
+        // People often write an autonomous region as if it were a province.
+        if name.has_suffix("自治区") {
+          out.push(Alias::new("\{bare}省", Always))
+        }
+      }
+    }
     City =>
       if name.strip_suffix("自治州") is Some(rest) {
         let base = strip_ethnic_names(rest)

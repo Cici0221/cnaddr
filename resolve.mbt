@@ -45,6 +45,8 @@ fn Source::slice(self : Source, start : Int32, end : Int32) -> String {
 priv struct Candidate {
   region : Region
   former : FormerName?
+  /// For a retired region that was divided: the regions sharing its area.
+  parts : Array[Region]
 }
 
 ///|
@@ -81,8 +83,27 @@ fn Candidate::can_follow(self : Candidate, parent : Region) -> Bool {
 priv struct Choice {
   region : Region
   former : FormerName?
+  /// For a retired region that was divided: the regions sharing its area.
+  parts : Array[Region]
   /// What else the name could mean here, best first.
   others : Array[Candidate]
+}
+
+///|
+/// The regions to report as alternatives: the parts of a divided region,
+/// then the other meanings of the name. A retired meaning that merely
+/// contains the chosen region, as the old prefecture 巢湖市 contains today's
+/// county-level 巢湖市, is not a different place and is left out.
+fn Choice::alternatives(self : Choice) -> Array[Region] {
+  let found = self.parts.copy()
+  for other in self.others {
+    let contains_choice = other.former is Some(_) &&
+      self.region.belongs_to(other.region)
+    if !contains_choice && !found.any(r => r.adcode == other.region.adcode) {
+      found.push(other.region)
+    }
+  }
+  found
 }
 
 ///|
@@ -131,8 +152,8 @@ fn unambiguous_places(
 /// Below a context region the candidates are the ones strictly inside it;
 /// the caller has already dropped names that cannot be trusted here. A hinted
 /// adcode wins if it is among the candidates and settles the question, so no
-/// alternatives are reported. Otherwise the name of the highest level wins,
-/// then a name in force over a retired one, then the meaning that is most common in real
+/// alternatives are reported. Otherwise a name in force wins over a retired
+/// one, then the name of the highest level, then the meaning that is most common in real
 /// addresses, then the smallest adcode, and every other candidate is
 /// reported as an alternative.
 fn choose(
@@ -146,19 +167,20 @@ fn choose(
       None => candidates
     },
   )
-  let possible = unambiguous_places(possible, context)
   if hint is Some(code) &&
     possible.search_by(c => c.region.adcode == code) is Some(i) {
     return Some({
       region: possible[i].region,
       former: possible[i].former,
+      parts: [],
       others: [],
     })
   }
+  let possible = unambiguous_places(possible, context)
   possible.sort_by_key(c => {
     (
-      c.named_level(),
       c.former is Some(_),
+      c.named_level(),
       prior_rank(c.region),
       c.region.adcode,
     )
@@ -169,6 +191,7 @@ fn choose(
       Some({
         region: chosen.region,
         former: chosen.former,
+        parts: chosen.parts,
         others: others.to_owned(),
       })
   }
@@ -286,7 +309,10 @@ fn is_trusted(
     Short => !street()
     Context => context is Some(_) && !street()
     Adjacent => context is Some(_) && !after_gap
-    Boundary => context is Some(_) || start == 0 || !is_han(chars[start - 1])
+    Boundary => {
+      let at_boundary = start == 0 || !is_han(chars[start - 1])
+      at_boundary || (context is Some(_) && !after_gap)
+    }
   }
 }
 
@@ -312,13 +338,13 @@ fn readings_at(
   .filter_map(m => {
     let candidates = m.entries.filter_map(e => {
       if is_trusted(e.trust, chars, start, m.end, context, after_gap~) {
-        Some(Candidate::{ region: e.region, former: e.former, })
+        Some(Candidate::{ region: e.region, former: e.former, parts: e.parts, })
       } else {
         None
       }
     })
     let hint = match source.hints.get(source.slice(start, m.end)) {
-      Some(code) => normalize_adcode(code)
+      Some(code) => normalize_hint(code)
       None => None
     }
     choose(candidates, context, hint).map(choice => { end: m.end, choice, })
@@ -355,14 +381,22 @@ fn Reading::prefer_continuing(self : Reading, source : Source) -> Reading {
     choice: {
       region: better.region,
       former: better.former,
-      others: [{ region: choice.region, former: choice.former, }, ..rest],
+      parts: better.parts,
+      others: [
+        { region: choice.region, former: choice.former, parts: choice.parts, },
+        ..rest,
+      ],
     },
   }
 }
 
 ///|
 fn level_of_choice(choice : Choice) -> Level {
-  Candidate::{ region: choice.region, former: choice.former, }.named_level()
+  Candidate::{
+    region: choice.region,
+    former: choice.former,
+    parts: choice.parts,
+  }.named_level()
 }
 
 ///|
@@ -385,25 +419,74 @@ fn best_reading(
 }
 
 ///|
-/// A name that adds nothing to the address so far: the current region or one
-/// of its ancestors again, as in the second 江苏省 of "江苏省江苏省南京市", or a
-/// retired name that stands for the current region, as 邯郸县 does after
-/// 邯郸市. Returns where it ends and, for a retired region that was divided,
-/// the regions that share its area today.
-fn repeated_name(
-  source : Source,
-  start : Int32,
-  current : Region,
-) -> (Int32, Array[Region])? {
+/// A name that adds nothing to the address so far.
+priv struct Repeat {
+  end : Int32
+  /// Set when the name is a retired one.
+  former : FormerName?
+  /// For a retired region that was divided: the regions sharing its area.
+  parts : Array[Region]
+}
+
+///|
+/// Finds a name at `start` that only says again where the address already
+/// is: the current region or one above it, as the second 江苏省 of
+/// "江苏省江苏省南京市", or a retired name that stands for it, as 邯郸县 does
+/// after 邯郸市.
+///
+/// An official name always counts. A short form is also what streets and
+/// institutions are named after ("南京市江苏路", "武汉市湖北大学"), so it only
+/// counts when another name of the address follows it.
+fn repeated_name(source : Source, start : Int32, current : Region) -> Repeat? {
   for found in name_trie.matches_at(source.chars, start) {
     for entry in found.entries {
-      if current.belongs_to(entry.region) {
+      if !current.belongs_to(entry.region) {
+        continue
+      }
+      let leads_on = () => {
+        let next = skip_separators(source.chars, found.end)
+        best_reading(source, next, Some(current)) is Some(_) ||
+        repeated_name(source, next, current) is Some(_)
+      }
+      if entry.trust is Always || leads_on() {
         let parts = if entry.region.adcode == current.adcode {
           entry.parts
         } else {
           []
         }
-        return Some((found.end, parts))
+        return Some({ end: found.end, former: entry.former, parts, })
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Finds a retired prefecture name at `start` that the address passes
+/// through on its way down: in "安徽省巢湖市庐江县" the 巢湖市 is the prefecture
+/// that 庐江县 belonged to until 2011, not today's county-level 巢湖市.
+///
+/// It counts when its old code lay below `current`, or it stands for
+/// `current` or a region above it today, and a name that can follow
+/// `current` comes directly after it.
+fn former_prefecture(
+  source : Source,
+  start : Int32,
+  current : Region,
+) -> Repeat? {
+  for found in name_trie.matches_at(source.chars, start) {
+    for entry in found.entries {
+      guard entry.former is Some(former) &&
+        level_of_adcode(former.adcode) is City else {
+        continue
+      }
+      let was_below = former.adcode.has_prefix(
+        significant_digits(current.adcode),
+      )
+      let next = skip_separators(source.chars, found.end)
+      if (was_below || current.belongs_to(entry.region)) &&
+        best_reading(source, next, Some(current)) is Some(_) {
+        return Some({ end: found.end, former: Some(former), parts: [], })
       }
     }
   }
@@ -468,7 +551,7 @@ fn Draft::accept(
     former: reading.choice.former,
   })
   self.region = Some(reading.choice.region)
-  self.alternatives = reading.choice.others.map(c => c.region)
+  self.alternatives = reading.choice.alternatives()
 }
 
 ///|
@@ -501,24 +584,30 @@ fn reading_after_gap(
 }
 
 ///|
-/// Reads the names that continue the draft from `start`: names strictly
-/// below the current region, repeats of it, separators, and names that
-/// follow after a short gap. Returns the index just past the last of them.
+/// Reads the names that continue the draft from `start`: names below the
+/// current region, repeats of it, retired prefectures on the way down,
+/// separators, and names that follow after a short gap. Returns the index
+/// just past the last of them.
 fn Draft::read_run(self : Draft, source : Source, start : Int32) -> Int32 {
   for end = start {
-    guard self.region is Some(current) && !source.is_deepest(current) else {
-      break end
-    }
+    guard self.region is Some(current) else { break end }
     let next = skip_separators(source.chars, end)
-    if best_reading(source, next, Some(current)) is Some(reading) {
-      self.accept(source, next, reading)
-      continue reading.end
-    }
-    if repeated_name(source, next, current) is Some((repeat_end, parts)) {
-      if !parts.is_empty() {
-        self.alternatives = parts
+    if !source.is_deepest(current) {
+      if former_prefecture(source, next, current) is Some(passed) {
+        self.note_repeat(source, next, passed, current)
+        continue passed.end
       }
-      continue repeat_end
+      if best_reading(source, next, Some(current)) is Some(reading) {
+        self.accept(source, next, reading)
+        continue reading.end
+      }
+    }
+    if repeated_name(source, next, current) is Some(repeat) {
+      self.note_repeat(source, next, repeat, current)
+      continue repeat.end
+    }
+    if source.is_deepest(current) {
+      break end
     }
     match reading_after_gap(source, end, current) {
       Some((at, reading)) => {
@@ -532,14 +621,79 @@ fn Draft::read_run(self : Draft, source : Source, start : Int32) -> Int32 {
 }
 
 ///|
+/// Records a name that did not move the address. A retired name is kept as
+/// a mention so that the result shows it was used; the parts of a divided
+/// region become the alternatives.
+fn Draft::note_repeat(
+  self : Draft,
+  source : Source,
+  start : Int32,
+  repeat : Repeat,
+  current : Region,
+) -> Unit {
+  if !repeat.parts.is_empty() {
+    self.alternatives = repeat.parts
+  }
+  if repeat.former is Some(_) {
+    self.mentions.push({
+      region: current,
+      text: source.slice(start, repeat.end),
+      start: source.offsets[start],
+      end: source.offsets[repeat.end],
+      former: repeat.former,
+    })
+  }
+}
+
+///|
 /// The first address in `source` at or after `from`, and the index just past
 /// its last name.
 fn next_address(source : Source, from : Int32) -> (Draft, Int32)? {
   for i in from..<source.chars.length() {
-    guard best_reading(source, i, None) is Some(reading) else { continue }
+    let usual = best_reading(source, i, None)
+    // The retired reading only matters when it leads somewhere else than
+    // the usual one: 重庆市 was once a prefecture of 四川, but it is 重庆市.
+    let first = match (leading_prefecture(source, i), usual) {
+      (Some(old), Some(now)) if old.choice.region.adcode !=
+        now.choice.region.adcode => Some(old)
+      (Some(old), None) => Some(old)
+      _ => usual
+    }
+    guard first is Some(reading) else { continue }
     let draft = Draft::new()
     draft.accept(source, i, reading)
     return Some((draft, draft.read_run(source, reading.end)))
+  }
+  None
+}
+
+///|
+/// Reads a retired prefecture name that opens an address and is followed
+/// by one of its former counties, as in "巢湖市庐江县": the address then
+/// starts from what the prefecture stands for today, so that the county is
+/// found below it instead of stopping at a same-named region in force.
+fn leading_prefecture(source : Source, start : Int32) -> Reading? {
+  let chars = source.chars
+  for found in name_trie.matches_at(chars, start) {
+    for entry in found.entries {
+      guard entry.former is Some(former) &&
+        level_of_adcode(former.adcode) is City &&
+        is_trusted(entry.trust, chars, start, found.end, None, after_gap=false) else {
+        continue
+      }
+      let next = skip_separators(chars, found.end)
+      if best_reading(source, next, Some(entry.region)) is Some(_) {
+        return Some({
+          end: found.end,
+          choice: {
+            region: entry.region,
+            former: Some(former),
+            parts: [],
+            others: [],
+          },
+        })
+      }
+    }
   }
   None
 }

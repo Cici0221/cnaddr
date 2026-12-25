@@ -272,3 +272,92 @@ test "generic district names only count directly after their city" {
     ),
   )
 }
+
+///|
+test "a street or institution named after the province or city stays in the detail" {
+  inspect(
+    parsed("南京市江苏路12号"),
+    content=(
+      #|江苏省南京市 | 江苏路12号
+    ),
+  )
+  inspect(
+    parsed("上海市上海路5号"),
+    content=(
+      #|上海市 | 上海路5号
+    ),
+  )
+  inspect(
+    parsed("武汉市湖北大学"),
+    content=(
+      #|湖北省武汉市 | 湖北大学
+    ),
+  )
+  inspect(
+    parsed("南京市鼓楼区江苏路12号"),
+    content=(
+      #|江苏省南京市鼓楼区 | 江苏路12号
+    ),
+  )
+  // A repeated short form is dropped only when the address goes on after it.
+  inspect(
+    parsed("江苏南京江苏南京鼓楼区湖南路"),
+    content=(
+      #|江苏省南京市鼓楼区 | 湖南路
+    ),
+  )
+}
+
+///|
+test "a repeated county does not stay in the detail" {
+  inspect(
+    parsed("南京市鼓楼区鼓楼区湖南路"),
+    content=(
+      #|江苏省南京市鼓楼区 | 湖南路
+    ),
+  )
+  inspect(
+    parsed("南京市鼓楼区，鼓楼区湖南路"),
+    content=(
+      #|江苏省南京市鼓楼区 | 湖南路
+    ),
+  )
+}
+
+///|
+test "a two-character county after a gap still needs a word boundary" {
+  inspect(
+    parsed("马鞍山市政府和县政府"),
+    content=(
+      #|安徽省马鞍山市 | 政府和县政府
+    ),
+  )
+  inspect(
+    parsed("马鞍山市和县历阳镇"),
+    content=(
+      #|安徽省马鞍山市和县 | 历阳镇
+    ),
+  )
+  inspect(
+    parsed("马鞍山市下辖的 和县历阳镇"),
+    content=(
+      #|安徽省马鞍山市和县 | 下辖的 历阳镇
+    ),
+  )
+}
+
+///|
+test "an autonomous region written as a province is understood" {
+  inspect(
+    parsed("广西省南宁市青秀区"),
+    content=(
+      #|广西壮族自治区南宁市青秀区 | 
+    ),
+  )
+  inspect(
+    parsed("新疆省乌鲁木齐市"),
+    content=(
+      #|新疆维吾尔自治区乌鲁木齐市 | 
+    ),
+  )
+}

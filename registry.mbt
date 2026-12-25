@@ -63,6 +63,17 @@ fn normalize_adcode(code : StringView) -> String? {
 }
 
 ///|
+/// Normalizes the adcode of a hint: a region code as `normalize_adcode`
+/// does, or the nine-digit code of a place below a county.
+fn normalize_hint(code : StringView) -> String? {
+  if code.length() == 9 && code.iter().all(c => c is ('0'..<='9')) {
+    Some(code.to_owned())
+  } else {
+    normalize_adcode(code)
+  }
+}
+
+///|
 /// Finds a region in force by its division code.
 ///
 /// Accepts the six-digit code, the two- or four-digit prefix of a province or

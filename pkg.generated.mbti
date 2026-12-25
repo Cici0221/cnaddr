@@ -9,6 +9,8 @@ import {
 // Values
 pub fn extract(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Array[Address]
 
+pub fn former_records() -> Array[FormerName]
+
 pub fn lookup(StringView) -> Region?
 
 pub fn parse(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Address
@@ -54,6 +56,7 @@ pub struct FormerName {
   from : Int32
   until : Int32
 }
+pub fn FormerName::today(Self) -> Region?
 
 type Gazetteer
 pub fn Gazetteer::lookup(Self, StringView) -> Region?

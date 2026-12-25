@@ -46,7 +46,7 @@ let name_trie : TrieNode = {
       })
     }
   }
-  for record in retired_records {
+  for record in retired_records.filter(r => r.names_a_place()) {
     for known in aliases_of_former(record.former) {
       root.insert(known.text, {
         region: record.target,

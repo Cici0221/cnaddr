@@ -160,15 +160,101 @@ test "former_names lists what a region used to be called" {
   guard @cnaddr.lookup("420600") is Some(xiangyang) else {
     fail("襄阳市 missing")
   }
-  json_inspect(xiangyang.former_names().map(f => f.name), content=["襄樊市"])
+  json_inspect(xiangyang.former_names().map(f => f.name), content=[
+    "襄阳地区", "襄樊市",
+  ])
 }
 
 ///|
-test "every retired record points at a region in force" {
-  // 3,428 rows are generated; a handful of spot checks on the totals.
+test "well-known retired codes are no longer in force and have successors" {
   let retired = ["110103", "310108", "350182", "370684", "440116", "500105"]
   for code in retired {
     assert_true(@cnaddr.lookup(code) is None)
     assert_false(@cnaddr.successors(code).is_empty())
   }
+}
+
+///|
+test "a divided region alone still lists its parts and records the old name" {
+  let address = @cnaddr.parse("邯郸县人民路1号")
+  json_inspect(address.alternatives.map(r => r.name), content=[
+    "邯山区", "丛台区",
+  ])
+  assert_true(address.uses_former_name())
+  let after_city = @cnaddr.parse("邯郸市邯郸县人民路1号")
+  json_inspect(after_city.alternatives.map(r => r.name), content=[
+    "邯山区", "丛台区",
+  ])
+  assert_true(after_city.uses_former_name())
+  inspect(
+    after_city.detail,
+    content=(
+      #|人民路1号
+    ),
+  )
+}
+
+///|
+test "a retired prefecture is passed through on the way to its county" {
+  // 巢湖市 was a prefecture until 2011 and is a county-level city today.
+  inspect(
+    parsed_region("安徽省巢湖市庐江县"),
+    content=(
+      #|安徽省合肥市庐江县
+    ),
+  )
+  inspect(
+    parsed_region("巢湖市庐江县"),
+    content=(
+      #|安徽省合肥市庐江县
+    ),
+  )
+  inspect(
+    parsed_region("安徽省巢湖市人民路"),
+    content=(
+      #|安徽省合肥市巢湖市
+    ),
+  )
+  inspect(
+    parsed_region("巢湖市人民路"),
+    content=(
+      #|安徽省合肥市巢湖市
+    ),
+  )
+  inspect(
+    parsed_region("重庆市万县市开县"),
+    content=(
+      #|重庆市开州区
+    ),
+  )
+  assert_true(@cnaddr.parse("安徽省巢湖市庐江县").uses_former_name())
+  // The old prefecture is not offered as another meaning of today's city.
+  assert_false(@cnaddr.parse("巢湖市人民路").is_ambiguous())
+  // 重庆市 was a prefecture of 四川 until 1997, but the name is in force.
+  assert_false(@cnaddr.parse("重庆市渝中区").uses_former_name())
+}
+
+///|
+test "every retired code on record leads to a region in force" {
+  let records = @cnaddr.former_records()
+  inspect(
+    records.length(),
+    content=(
+      #|3539
+    ),
+  )
+  for former in records {
+    assert_false(@cnaddr.successors(former.adcode).is_empty())
+    assert_true(@cnaddr.resolve_code(former.adcode) is Some(_))
+  }
+  // Parts that ended up in different cities are reported under the province.
+  json_inspect(@cnaddr.successors("212126").map(r => r.full_name()), content=[
+    "辽宁省沈阳市法库县",
+  ])
+  inspect(
+    @cnaddr.resolve_code("212126").map(r => r.name).unwrap_or("-"),
+    content=(
+      #|法库县
+    ),
+  )
 }

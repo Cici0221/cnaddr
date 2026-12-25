@@ -1,0 +1,41 @@
+// Generated file, DON'T EDIT IT
+package "Cici0221/cnaddr"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn lookup(StringView) -> Region?
+
+pub fn provinces() -> Array[Region]
+
+// Errors
+
+// Types and methods
+#derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)
+pub(all) enum Level {
+  Province
+  City
+  County
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Region {
+  adcode : String
+  name : String
+  level : Level
+  longitude : Double?
+  latitude : Double?
+}
+pub fn Region::belongs_to(Self, Self) -> Bool
+pub fn Region::children(Self) -> Array[Self]
+pub fn Region::full_name(Self) -> String
+pub fn Region::is_placeholder(Self) -> Bool
+pub fn Region::parent(Self) -> Self?
+pub fn Region::path(Self) -> Array[Self]
+
+// Type aliases
+
+// Traits

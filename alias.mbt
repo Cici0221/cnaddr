@@ -1,23 +1,32 @@
 ///|
-/// A name under which a region may appear in text.
-///
-/// A weak name is only trusted when a parent region has already been
-/// recognized. "大理" after "云南" means 大理白族自治州; "大理" inside "大理石" on
-/// its own means nothing.
-priv struct Alias {
-  text : String
-  weak : Bool
-  /// A short form with the administrative suffix removed, such as "南京"
-  /// for 南京市. Short forms are also what streets are named after.
-  short : Bool
+/// How far a name can be trusted to mean a region when it appears in text.
+priv enum Trust {
+  /// An official name such as 南京市, or a short form that still ends in an
+  /// administrative suffix, such as 黔南州 or 长阳县.
+  Always
+  /// A form with the suffix removed, such as 南京. Streets are named after
+  /// these, so "南京西路" is not 南京.
+  Short
+  /// A two-character county name such as 和县. In the middle of running text
+  /// the same two characters are usually something else ("乡镇和县政府"), so it
+  /// must not directly follow another Chinese character.
+  Boundary
+  /// A form that is also an ordinary word, such as 大理 or 东方. It only
+  /// counts below a region that has already been recognized, as in "云南大理".
+  Context
 }
 
 ///|
-/// Province-level names whose short form is not just the name minus a suffix.
+/// A name under which a region may appear in text.
+priv struct Alias {
+  text : String
+  trust : Trust
+}
+
+///|
+/// Province-level names whose short form also drops an ethnic group name.
 let special_province_aliases : Map[String, String] = {
-  "内蒙古自治区": "内蒙古",
   "广西壮族自治区": "广西",
-  "西藏自治区": "西藏",
   "新疆维吾尔自治区": "新疆",
   "宁夏回族自治区": "宁夏",
 }
@@ -52,33 +61,21 @@ fn strip_ethnic_names(name : StringView) -> StringView {
 }
 
 ///|
-/// An official name, or a short form that still ends in 州, 县 or 旗.
-fn strong(text : StringView) -> Alias {
-  { text: text.to_owned(), weak: false, short: false, }
-}
-
-///|
-/// A name that only counts below an already recognized region.
-fn weak(text : StringView) -> Alias {
-  { text: text.to_owned(), weak: true, short: true, }
-}
-
-///|
-/// A suffix-free short form that counts anywhere except in a street name.
-fn short(text : StringView) -> Alias {
-  { text: text.to_owned(), weak: false, short: true, }
+fn Alias::new(text : StringView, trust : Trust) -> Alias {
+  { text: text.to_owned(), trust, }
 }
 
 ///|
 /// Names that are shared by many unrelated places and say nothing alone.
-const GENERIC_NAMES : String = "城区|郊区|矿区"
+const GENERIC_NAMES : String = "市辖区|城区|郊区|矿区|东区|西区"
 
 ///|
-/// Short forms of county-level cities that are also ordinary words, common
-/// street names or mountains. They are still recognized below a province or
-/// city, as in "福建南安".
+/// Short forms of cities that are also ordinary words, parts of ordinary
+/// words, common street names or mountains: 三明 in 三明治, 日照 in 日照充足,
+/// 中山 in 中山公园. They are still recognized below a province or city, as in
+/// "福建南安", and under their full names.
 const EVERYDAY_WORDS : String =
-  #|东方|合作|大理|东兴|大安|永安|新民|新乐|永康|福安|高安|高平|开平|安宁|文山|江山|灯塔|磐石|龙泉|龙井|龙口|石狮|长乐|明光|文昌|凤城|海城|兴城|南安|北安|宁安|天门|玉门|津市|界首|赤壁|沙河|三河|临江|东港|平湖|庐山|韶山|峨眉山|武夷山|井冈山|五指山
+  #|东方|合作|大理|东兴|大安|永安|新民|新乐|永康|福安|高安|高平|开平|安宁|文山|江山|灯塔|磐石|龙泉|龙井|龙口|石狮|长乐|明光|文昌|凤城|海城|兴城|南安|北安|宁安|天门|玉门|津市|界首|赤壁|沙河|三河|临江|东港|平湖|四会|庐山|韶山|峨眉山|武夷山|井冈山|五指山|三明|日照|白银|黄山|大同|安康|来宾|朝阳|白山|白城|黑河|海东|山南|清远|北海|丽水|金昌|平凉|四平|通化|保山|安顺|中山
 
 ///|
 fn is_everyday_word(name : StringView) -> Bool {
@@ -91,21 +88,39 @@ fn is_generic_name(name : String) -> Bool {
 }
 
 ///|
+/// The trust to place in a city name once its 市 has been removed.
+fn short_form_trust(bare : StringView) -> Trust {
+  if is_everyday_word(bare) {
+    Context
+  } else {
+    Short
+  }
+}
+
+///|
 /// Every name a region can be recognized by, the official name first.
 fn aliases_of(region : Region) -> Array[Alias] {
   let name = region.name
-  if region.is_placeholder() || is_generic_name(name) || name == "市辖区" {
-    return [weak(name)]
+  if is_generic_name(name) {
+    return [Alias::new(name, Context)]
   }
-  let out = [strong(name)]
+  if region.is_placeholder() {
+    // 县, 省直辖县级行政区划 and the like are bookkeeping entries. Nobody
+    // writes them, and "县" would match inside every county name.
+    return []
+  }
+  if region.level is County && name.length() == 2 {
+    return [Alias::new(name, Boundary)]
+  }
+  let out = [Alias::new(name, Always)]
   match region.level {
     Province =>
       match special_province_aliases.get(name) {
-        Some(bare) => out.push(short(bare))
+        Some(bare) => out.push(Alias::new(bare, Short))
         None =>
           for suffix in ["特别行政区", "自治区", "省", "市"] {
             if name.strip_suffix(suffix) is Some(bare) {
-              out.push(short(bare))
+              out.push(Alias::new(bare, Short))
               break
             }
           }
@@ -114,36 +129,31 @@ fn aliases_of(region : Region) -> Array[Alias] {
       if name.strip_suffix("自治州") is Some(rest) {
         let base = strip_ethnic_names(rest)
         if base.length() >= 2 {
-          out.push(strong("\{base}州"))
-          out.push(weak(base))
+          out.push(Alias::new("\{base}州", Always))
+          out.push(Alias::new(base, Context))
         }
       } else if name.strip_suffix("市") is Some(bare) {
-        out.push(short(bare))
+        out.push(Alias::new(bare, short_form_trust(bare)))
       } else if name.strip_suffix("地区") is Some(bare) {
-        out.push(weak(bare))
+        out.push(Alias::new(bare, Context))
       } else if name.strip_suffix("盟") is Some(bare) {
-        out.push(weak(bare))
+        out.push(Alias::new(bare, Context))
       }
     County =>
       if name.strip_suffix("自治县") is Some(rest) {
         let base = strip_ethnic_names(rest)
         if base.length() >= 2 {
-          out.push(strong("\{base}县"))
-          out.push(weak(base))
+          out.push(Alias::new("\{base}县", Always))
+          out.push(Alias::new(base, Context))
         }
       } else if name.strip_suffix("自治旗") is Some(rest) {
         let base = strip_ethnic_names(rest)
         if base.length() >= 2 {
-          out.push(strong("\{base}旗"))
+          out.push(Alias::new("\{base}旗", Always))
         }
       } else if name.strip_suffix("市") is Some(bare) && bare.length() >= 2 {
         // County-level cities such as 昆山市 are often written without 市.
-        // A few of those short forms are everyday words and need context.
-        if is_everyday_word(bare) {
-          out.push(weak(bare))
-        } else {
-          out.push(short(bare))
-        }
+        out.push(Alias::new(bare, short_form_trust(bare)))
       }
   }
   out

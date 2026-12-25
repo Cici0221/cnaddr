@@ -1,10 +1,9 @@
 ///|
-/// One way a name can resolve: the region it denotes and whether the name is
-/// only trusted in context.
+/// One way a name can resolve: the region it denotes and how far the name
+/// can be trusted.
 priv struct NameEntry {
   region : Region
-  weak : Bool
-  short : Bool
+  trust : Trust
 }
 
 ///|
@@ -35,7 +34,7 @@ let name_trie : TrieNode = {
   let root = TrieNode::new()
   for region in registry.regions {
     for known in aliases_of(region) {
-      root.insert(known.text, { region, weak: known.weak, short: known.short, })
+      root.insert(known.text, { region, trust: known.trust, })
     }
   }
   root

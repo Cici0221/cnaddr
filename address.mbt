@@ -18,8 +18,9 @@ pub struct Address {
   province : Region?
   city : Region?
   county : Region?
-  /// For `parse`, the text after the last recognized name. For an input with
-  /// no recognized name, the whole input. Empty for `extract`.
+  /// For `parse`: the text after the first recognized name, without the
+  /// names themselves. When nothing is recognized, the whole input.
+  /// Always empty for `extract`.
   detail : String
   /// The names that were recognized, in the order they appear.
   mentions : Array[Mention]

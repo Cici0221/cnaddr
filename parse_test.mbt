@@ -81,7 +81,7 @@ test "parse reports where each name was found" {
 }
 
 ///|
-test "hints settle an ambiguous name only when the text gives no context" {
+test "context outranks a hint whose region lies outside it" {
   let hints = { "朝阳区": "110105" }
   json_inspect(
     row(@cnaddr.parse("朝阳区汉庭酒店大山子店", hints~)),

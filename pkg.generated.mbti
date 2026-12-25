@@ -7,18 +7,47 @@ import {
 }
 
 // Values
+pub fn extract(StringView, hints? : Map[String, String]) -> Array[Address]
+
 pub fn lookup(StringView) -> Region?
 
+pub fn parse(StringView, hints? : Map[String, String]) -> Address
+
 pub fn provinces() -> Array[Region]
+
+pub fn search(StringView) -> Array[Region]
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Address {
+  province : Region?
+  city : Region?
+  county : Region?
+  detail : String
+  mentions : Array[Mention]
+  alternatives : Array[Region]
+}
+pub fn Address::adcode(Self) -> String?
+pub fn Address::format(Self) -> String
+pub fn Address::is_ambiguous(Self) -> Bool
+pub fn Address::is_empty(Self) -> Bool
+pub fn Address::region(Self) -> Region?
+
 #derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)
 pub(all) enum Level {
   Province
   City
   County
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Mention {
+  region : Region
+  text : String
+  start : Int32
+  end : Int32
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)

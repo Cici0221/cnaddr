@@ -1,0 +1,18 @@
+// Generated file, DON'T EDIT IT
+package "Cici0221/cnaddr/cmd/compare"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, Hash, @debug.Debug)
+type Difference
+
+// Type aliases
+
+// Traits

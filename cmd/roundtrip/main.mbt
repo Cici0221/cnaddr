@@ -121,13 +121,18 @@ fn counties() -> Array[(@cnaddr.Region, @cnaddr.Region?, @cnaddr.Region)] {
 }
 
 ///|
+fn level_is_province(adcode : String) -> Bool {
+  adcode.has_suffix("0000")
+}
+
+///|
 fn name_of(region : @cnaddr.Region?) -> String {
   region.map(r => r.name).unwrap_or("")
 }
 
 ///|
-/// Runs every writing style over every county, retired name and town, and
-/// prints how many came back as themselves.
+/// Runs every writing style over every county in force, every retired
+/// record and every town, and prints how many came back as themselves.
 ///
 /// usage: moon run cmd/roundtrip --release -- [failures-per-style] [min-percent]
 ///
@@ -156,7 +161,7 @@ fn main {
   let short_cities = Tally::new("只写市（简称）")
   let retired = Tally::new("省+已撤销的旧名")
   let town_full = Tally::new("省+市+区县+乡镇")
-  let town_county = Tally::new("区县+乡镇")
+  let town_county = Tally::new("区县（或市）+乡镇")
   let all = counties()
   for entry in all {
     let (province, city, county) = entry
@@ -171,12 +176,6 @@ fn main {
     check(alone, "\{a}\{STREET}")
     check(spaced, "\{p} \{c} \{a} \{STREET}")
     check(prefixed, "收货地址：\{p}\{c}\{a}\{STREET}")
-    for former in county.former_names() {
-      // Old addresses name the province of the time; the code tells which.
-      let then = @cnaddr.lookup(former.adcode[0:2]).unwrap_or(province)
-      let text = "\{then.name}\{former.name}\{STREET}"
-      retired.record(text, county, @cnaddr.parse(text))
-    }
     for town in @towns.towns_of(county) {
       let text = "\{p}\{c}\{a}\{town.name}\{STREET}"
       town_full.record(text, town, @towns.parse(text))
@@ -190,7 +189,29 @@ fn main {
       cities.record(text, city, @cnaddr.parse(text))
       let text = "\{shortened(city.name)}高新区科技园"
       short_cities.record(text, city, @cnaddr.parse(text))
+      // A few cities have no districts; their towns hang directly below.
+      for town in @towns.towns_of(city) {
+        let text = "\{province.name}\{city.name}\{town.name}\{STREET}"
+        town_full.record(text, town, @towns.parse(text))
+        let text = "\{city.name}\{town.name}\{STREET}"
+        town_county.record(text, town, @towns.parse(text))
+      }
     }
+  }
+  for former in @cnaddr.former_records() {
+    // An old address names the province of its time, which the first two
+    // digits of the old code tell. The expected answer is the one region
+    // this name of the code resolves to today.
+    guard @cnaddr.lookup(former.adcode[0:2]) is Some(then) &&
+      former.today() is Some(today) else {
+      continue
+    }
+    let text = if level_is_province(former.adcode) {
+      "\{former.name}\{STREET}"
+    } else {
+      "\{then.name}\{former.name}\{STREET}"
+    }
+    retired.record(text, today, @cnaddr.parse(text))
   }
   let required = [
     full, short_upper, no_province, no_city, spaced, prefixed, cities, town_full,

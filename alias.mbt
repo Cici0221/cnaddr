@@ -14,6 +14,10 @@ priv enum Trust {
   /// A form that is also an ordinary word, such as 大理 or 东方. It only
   /// counts below a region that has already been recognized, as in "云南大理".
   Context
+  /// A name so generic that many cities have one, such as 城区 or 新区. It
+  /// only counts directly after the city it belongs to, as in "阳泉市城区";
+  /// a few characters on, the "新区" of "唐山高新区" is part of another word.
+  Adjacent
 }
 
 ///|
@@ -102,7 +106,7 @@ fn short_form_trust(bare : StringView) -> Trust {
 fn aliases_of(region : Region) -> Array[Alias] {
   let name = region.name
   if is_generic_name(name) {
-    return [Alias::new(name, Context)]
+    return [Alias::new(name, Adjacent)]
   }
   if region.level is County && name.length() == 2 {
     return [Alias::new(name, Boundary)]
@@ -163,7 +167,7 @@ fn aliases_of(region : Region) -> Array[Alias] {
 fn aliases_of_former(former : FormerName) -> Array[Alias] {
   let name = former.name
   if is_generic_name(name) {
-    return [Alias::new(name, Context)]
+    return [Alias::new(name, Adjacent)]
   }
   let level = level_of_adcode(former.adcode)
   if level is County && name.length() == 2 {

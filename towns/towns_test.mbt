@@ -194,3 +194,23 @@ test "the standard gazetteer is unaffected by this package" {
     ),
   )
 }
+
+///|
+test "the town tells which of several same-named districts is meant" {
+  // 桥西区 exists in 石家庄, 邢台 and 张家口; 明德南街街道 is in 张家口.
+  inspect(
+    parsed("桥西区明德南街街道人民路1号"),
+    content=(
+      #|河北省张家口市桥西区明德南街街道 | 人民路1号
+    ),
+  )
+  let address = @towns.parse("桥西区明德南街街道人民路1号")
+  json_inspect(address.alternatives.map(r => r.full_name()), content=[])
+  // Without a town to go by, the default applies.
+  inspect(
+    parsed("桥西区人民路1号"),
+    content=(
+      #|河北省石家庄市桥西区 | 人民路1号
+    ),
+  )
+}

@@ -81,7 +81,8 @@ fn Candidate::can_follow(self : Candidate, parent : Region) -> Bool {
 priv struct Choice {
   region : Region
   former : FormerName?
-  alternatives : Array[Region]
+  /// What else the name could mean here, best first.
+  others : Array[Candidate]
 }
 
 ///|
@@ -151,7 +152,7 @@ fn choose(
     return Some({
       region: possible[i].region,
       former: possible[i].former,
-      alternatives: [],
+      others: [],
     })
   }
   possible.sort_by_key(c => {
@@ -168,7 +169,7 @@ fn choose(
       Some({
         region: chosen.region,
         former: chosen.former,
-        alternatives: others.map(c => c.region),
+        others: others.to_owned(),
       })
   }
 }
@@ -277,12 +278,14 @@ fn is_trusted(
   start : Int32,
   end : Int32,
   context : Region?,
+  after_gap~ : Bool,
 ) -> Bool {
   let street = () => continues_as_street(chars, end, numbered=context is None)
   match trust {
     Always => true
     Short => !street()
     Context => context is Some(_) && !street()
+    Adjacent => context is Some(_) && !after_gap
     Boundary => context is Some(_) || start == 0 || !is_han(chars[start - 1])
   }
 }
@@ -296,17 +299,19 @@ priv struct Reading {
 
 ///|
 /// Every acceptable reading of the names starting at `start`, longest first.
+/// `after_gap` tells that other text stands between the context and `start`.
 fn readings_at(
   source : Source,
   start : Int32,
   context : Region?,
+  after_gap~ : Bool = false,
 ) -> Array[Reading] {
   let chars = source.chars
   source.gazetteer
   .matches_at(chars, start)
   .filter_map(m => {
     let candidates = m.entries.filter_map(e => {
-      if is_trusted(e.trust, chars, start, m.end, context) {
+      if is_trusted(e.trust, chars, start, m.end, context, after_gap~) {
         Some(Candidate::{ region: e.region, former: e.former, })
       } else {
         None
@@ -321,15 +326,59 @@ fn readings_at(
 }
 
 ///|
+/// Whether some name directly after `end` can follow `region`.
+fn continues(source : Source, end : Int32, region : Region) -> Bool {
+  !source.is_deepest(region) &&
+  !readings_at(source, skip_separators(source.chars, end), Some(region)).is_empty()
+}
+
+///|
+/// When a name has several meanings and the next name only fits one of the
+/// others, that one is meant: in "桥西区明德南街街道" the district is the 桥西区
+/// that has a 明德南街街道, whichever 桥西区 would be the default.
+fn Reading::prefer_continuing(self : Reading, source : Source) -> Reading {
+  let choice = self.choice
+  if choice.others.is_empty() || continues(source, self.end, choice.region) {
+    return self
+  }
+  guard choice.others.search_by(c => {
+      c.named_level() == level_of_choice(choice) &&
+      continues(source, self.end, c.region)
+    })
+    is Some(i) else {
+    return self
+  }
+  let better = choice.others[i]
+  let rest = choice.others.filter(c => c.region.adcode != better.region.adcode)
+  {
+    end: self.end,
+    choice: {
+      region: better.region,
+      former: better.former,
+      others: [{ region: choice.region, former: choice.former, }, ..rest],
+    },
+  }
+}
+
+///|
+fn level_of_choice(choice : Choice) -> Level {
+  Candidate::{ region: choice.region, former: choice.former, }.named_level()
+}
+
+///|
 /// Picks one reading. When the text can be cut two ways, as in "青岛市南区"
 /// (青岛市 + 南区, or 青岛 + 市南区), the cut whose next name fits is preferred.
-fn best_reading(source : Source, start : Int32, context : Region?) -> Reading? {
-  let readings = readings_at(source, start, context)
-  let continues = (r : Reading) => {
-    !source.is_deepest(r.choice.region) &&
-    !readings_at(source, r.end, Some(r.choice.region)).is_empty()
-  }
-  match readings.search_by(continues) {
+/// `after_gap` tells that other text stands between the context and `start`.
+fn best_reading(
+  source : Source,
+  start : Int32,
+  context : Region?,
+  after_gap~ : Bool = false,
+) -> Reading? {
+  let readings = readings_at(source, start, context, after_gap~).map(r => {
+    r.prefer_continuing(source)
+  })
+  match readings.search_by(r => continues(source, r.end, r.choice.region)) {
     Some(i) => Some(readings[i])
     None => readings.get(0)
   }
@@ -419,7 +468,7 @@ fn Draft::accept(
     former: reading.choice.former,
   })
   self.region = Some(reading.choice.region)
-  self.alternatives = reading.choice.alternatives
+  self.alternatives = reading.choice.others.map(c => c.region)
 }
 
 ///|
@@ -437,7 +486,7 @@ fn reading_after_gap(
 ) -> (Int32, Reading)? {
   let last = (start + MAX_GAP).min(source.chars.length() - 1)
   for i in (start + 1)..<=last {
-    if best_reading(source, i, Some(current)) is Some(reading) {
+    if best_reading(source, i, Some(current), after_gap=true) is Some(reading) {
       return Some((i, reading))
     }
     // A name that stands on its own and means some other place starts

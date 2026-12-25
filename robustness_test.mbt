@@ -249,3 +249,26 @@ test "extract keeps separate places apart" {
     "广东省深圳市", "福建省福州市鼓楼区",
   ])
 }
+
+///|
+test "generic district names only count directly after their city" {
+  inspect(
+    parsed("阳泉市城区南大街"),
+    content=(
+      #|山西省阳泉市城区 | 南大街
+    ),
+  )
+  // 唐山 once had a district simply called 新区; "高新区" is not it.
+  inspect(
+    parsed("唐山高新区科技园"),
+    content=(
+      #|河北省唐山市 | 高新区科技园
+    ),
+  )
+  inspect(
+    parsed("阳泉市经济技术开发区城区"),
+    content=(
+      #|山西省阳泉市 | 经济技术开发区城区
+    ),
+  )
+}

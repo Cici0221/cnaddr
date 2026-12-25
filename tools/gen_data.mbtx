@@ -242,40 +242,115 @@ fn Resolver::targets_of_children(self : Resolver, index : Int32) -> Array[String
 }
 
 ///|
-/// One history row `code,name,from,until,target,others`, or `None` when the
-/// record is in force or cannot be placed. `target` is the division in force
-/// to report; when the area was split among several, `target` is the
-/// region directly above all of them and `others` lists them.
-fn Resolver::row(self : Resolver, index : Int32) -> String? {
-  let record = self.records[index]
-  if record.in_use {
+/// What became of one record of the history file.
+enum Placement {
+  /// In force today; nothing to write.
+  InForce
+  /// Retired on paper only: the same code still stands for the same name,
+  /// because the record ended with a change of area rather than of name.
+  Unchanged
+  /// A history row `code,name,from,until,target,others`.
+  Row(String)
+  /// Nothing in force could be found for it.
+  Unplaced
+}
+
+///|
+/// The region directly above every code in `targets`: their city, the
+/// province itself for the districts of a municipality, or the province
+/// when the parts lie in different cities. `None` when they do not even
+/// share a province.
+fn Resolver::common_parent(self : Resolver, targets : Array[String]) -> String? {
+  let parents = targets.map(code => self.parent_of(code))
+  if parents.all(p => p == parents[0]) {
+    return Some(parents[0])
+  }
+  let province = "\{targets[0][0:2]}0000"
+  if targets.all(code => code.has_prefix(province[0:2])) {
+    Some(province)
+  } else {
+    None
+  }
+}
+
+///|
+/// A prefecture name without the word for its kind: "承德" for 承德地区,
+/// "乌兰察布" for 乌兰察布盟.
+fn prefecture_stem(name : String) -> StringView {
+  for ending in ["地区", "自治州", "盟", "市"] {
+    if name.strip_suffix(ending) is Some(stem) {
+      return stem
+    }
+  }
+  name[:]
+}
+
+///|
+/// The city in force that a retired prefecture turned into under a new
+/// title, as 承德地区 became 承德市: a prefecture-level division of the same
+/// province whose name has the same stem. The history file lists no
+/// successors for prefectures, so the name is what there is to go by.
+fn Resolver::renamed_prefecture(self : Resolver, record : Record) -> String? {
+  let stem = prefecture_stem(record.name)
+  if stem.length() < 2 {
     return None
   }
+  for code, name in self.current {
+    let same_province = code.has_prefix(record.code[0:2])
+    let is_prefecture = code.has_suffix("00") && !code.has_suffix("0000")
+    if same_province && is_prefecture && prefecture_stem(name) == stem {
+      return Some(code)
+    }
+  }
+  None
+}
+
+///|
+/// Places one record. In a row, `target` is the division in force to
+/// report; when the area was split among several, `target` is the region
+/// above all of them and `others` lists them.
+fn Resolver::place(self : Resolver, index : Int32) -> Placement {
+  let record = self.records[index]
+  if record.in_use {
+    return InForce
+  }
   let direct = self.targets(index, [])
+  if direct.is_empty() &&
+    record.prefecture_level &&
+    self.renamed_prefecture(record) is Some(city) {
+    return Row(
+      "\{record.code},\{record.name},\{record.from},\{record.until},\{city},",
+    )
+  }
   let targets = if direct.is_empty() && record.prefecture_level {
     self.targets_of_children(index)
   } else {
     direct
   }
-  let (target, others) = match targets {
-    [] => return None
-    [only] => (only, "")
+  // When one of the regions that took over still carries the record's own
+  // name, that one is the record's continuation and the others only received
+  // parts of its area: 法库县 moved from 铁岭 to 沈阳 and is still 法库县.
+  let namesakes = targets.filter(code => {
+    self.current.get(code) == Some(record.name)
+  })
+  let (target, others) = match (targets, namesakes) {
+    ([], _) => return Unplaced
+    ([only], _) => (only, "")
+    (_, [namesake]) => (namesake, "")
     // A prefecture renamed in place, such as 襄樊市 to 襄阳市, is still one
     // region however its districts were rearranged.
     _ if record.prefecture_level && self.current.contains(record.code) =>
       (record.code, "")
-    _ => {
-      // Report the region directly above all the parts: their city, or
-      // the province itself for the districts of a municipality.
-      let parents = targets.map(code => self.parent_of(code))
-      guard parents.all(p => p == parents[0]) else { return None }
-      (parents[0], targets.join(";"))
-    }
+    _ =>
+      match self.common_parent(targets) {
+        Some(parent) => (parent, targets.join(";"))
+        None => return Unplaced
+      }
   }
   if target == record.code && self.current.get(target) == Some(record.name) {
-    return None
+    return Unchanged
   }
-  Some(
+  Row(
     "\{record.code},\{record.name},\{record.from},\{record.until},\{target},\{others}",
   )
 }
@@ -284,14 +359,19 @@ fn Resolver::row(self : Resolver, index : Int32) -> String? {
 async fn history_rows(current : Array[(String, String)]) -> Array[String] {
   let resolver = Resolver::new(history_records(), current)
   let rows : Array[String] = []
+  let mut unchanged = 0
   let mut unplaced = 0
-  for i, record in resolver.records {
-    match resolver.row(i) {
-      Some(row) => rows.push(row)
-      None => if !record.in_use { unplaced += 1 }
+  for i in 0..<resolver.records.length() {
+    match resolver.place(i) {
+      Row(row) => rows.push(row)
+      Unchanged => unchanged += 1
+      Unplaced => unplaced += 1
+      InForce => ()
     }
   }
-  println("history: \{unplaced} retired records could not be placed")
+  println(
+    "history: \{rows.length()} rows, \{unchanged} unchanged in all but area, \{unplaced} unplaced",
+  )
   rows
 }
 

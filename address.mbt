@@ -1,0 +1,77 @@
+///|
+/// Where one region name was found in the input.
+#derive(Debug, Eq, ToJson)
+pub struct Mention {
+  region : Region
+  /// The characters that were matched, e.g. `"江苏"` for 江苏省.
+  text : String
+  /// Offset of the first matched UTF-16 code unit.
+  start : Int32
+  /// Offset just past the last matched UTF-16 code unit.
+  end : Int32
+}
+
+///|
+/// The administrative part of an address.
+#derive(Debug, Eq, ToJson)
+pub struct Address {
+  province : Region?
+  city : Region?
+  county : Region?
+  /// For `parse`, the text after the last recognized name. For an input with
+  /// no recognized name, the whole input. Empty for `extract`.
+  detail : String
+  /// The names that were recognized, in the order they appear.
+  mentions : Array[Mention]
+  /// Other regions the most specific name could equally denote. Non-empty
+  /// means the caller should disambiguate, for example with `hints`.
+  alternatives : Array[Region]
+}
+
+///|
+/// The most specific region that was recognized.
+pub fn Address::region(self : Address) -> Region? {
+  match self {
+    { county: Some(r), .. }
+    | { city: Some(r), .. }
+    | { province: Some(r), .. } => Some(r)
+    _ => None
+  }
+}
+
+///|
+/// The division code of the most specific region.
+pub fn Address::adcode(self : Address) -> String? {
+  self.region().map(r => r.adcode)
+}
+
+///|
+/// Whether nothing was recognized.
+pub fn Address::is_empty(self : Address) -> Bool {
+  self.region() is None
+}
+
+///|
+/// Whether the most specific name had more than one possible meaning.
+pub fn Address::is_ambiguous(self : Address) -> Bool {
+  !self.alternatives.is_empty()
+}
+
+///|
+/// The normalized address: the full region name followed by the detail.
+///
+/// ```mbt check
+/// test {
+///   let address = @cnaddr.parse("徐汇区虹漕路461号58号楼5楼")
+///   inspect(
+///     address.format(),
+///     content="上海市徐汇区虹漕路461号58号楼5楼",
+///   )
+/// }
+/// ```
+pub fn Address::format(self : Address) -> String {
+  match self.region() {
+    Some(region) => "\{region.full_name()}\{self.detail}"
+    None => self.detail
+  }
+}

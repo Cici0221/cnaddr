@@ -101,59 +101,164 @@ fn Draft::finish(self : Draft, detail : String) -> Address {
 }
 
 ///|
+/// Whether the characters from `start` read like the rest of a street name:
+/// an optional direction, an optional number, then 路, 街, 巷 or 大道.
+/// "南京" in "南京西路" names a street in 上海, not the city.
+///
+/// Numbered streets such as "凤城五路" are only assumed when `numbered` is
+/// set; below a known parent, "常州五一路" is 常州 followed by 五一路.
+fn continues_as_street(
+  chars : Array[Char],
+  start : Int32,
+  numbered~ : Bool,
+) -> Bool {
+  let after_direction = match chars.get(start) {
+    Some('东' | '西' | '南' | '北' | '中') => start + 1
+    _ => start
+  }
+  let after_number = for i = after_direction {
+    match chars.get(i) {
+      Some(
+        '0'..<='9'
+        | '一'
+        | '二'
+        | '三'
+        | '四'
+        | '五'
+        | '六'
+        | '七'
+        | '八'
+        | '九'
+        | '十',
+      ) if numbered => continue i + 1
+      _ => break i
+    }
+  }
+  match (chars.get(after_number), chars.get(after_number + 1)) {
+    (Some('路' | '街' | '巷'), _) => true
+    (Some('大'), Some('道' | '街')) => true
+    // A bare 道 ends a street name only when no place name follows it:
+    // "解放道12号" is a street, "东莞道滘镇" is 东莞 and the town 道滘.
+    (Some('道'), None) => true
+    (Some('道'), Some(next)) => next.to_int() < 0x4E00
+    _ => false
+  }
+}
+
+///|
+/// A name accepted at some position: where it ends and what it means there.
+priv struct Reading {
+  end : Int32
+  choice : Choice
+}
+
+///|
+/// Every acceptable reading of the names starting at `start`, longest first.
+fn readings_at(
+  source : Source,
+  start : Int32,
+  context : Region?,
+  hints : Map[String, String],
+) -> Array[Reading] {
+  name_trie
+  .matches_at(source.chars, start)
+  .filter_map(m => {
+    let street = continues_as_street(
+      source.chars,
+      m.end,
+      numbered=context is None,
+    )
+    let entries = if street {
+      m.entries.filter(e => !e.short)
+    } else {
+      m.entries
+    }
+    let hint = match hints.get(source.slice(start, m.end)) {
+      Some(code) => normalize_adcode(code)
+      None => None
+    }
+    choose(entries, context, hint).map(choice => { end: m.end, choice, })
+  })
+}
+
+///|
+/// Picks one reading. When the text can be cut two ways, as in "青岛市南区"
+/// (青岛市 + 南区, or 青岛 + 市南区), the cut whose next name fits is preferred.
+fn best_reading(
+  source : Source,
+  start : Int32,
+  context : Region?,
+  hints : Map[String, String],
+) -> Reading? {
+  let readings = readings_at(source, start, context, hints)
+  let continues = (r : Reading) => {
+    !(r.choice.region.level is County) &&
+    !readings_at(source, r.end, Some(r.choice.region), hints).is_empty()
+  }
+  match readings.search_by(continues) {
+    Some(i) => Some(readings[i])
+    None => readings.get(0)
+  }
+}
+
+///|
+/// Skips the punctuation people put between the parts of an address.
+fn skip_separators(chars : Array[Char], start : Int32) -> Int32 {
+  for i = start {
+    match chars.get(i) {
+      Some(' ' | '\t' | ',' | '，' | '、' | '-' | '/' | '·' | '　') =>
+        continue i + 1
+      _ => break i
+    }
+  }
+}
+
+///|
 /// Scans `text` once and assembles addresses.
 ///
 /// With `multiple = false` a name that does not fit the current address is
 /// skipped and scanning stops at the first county. With `multiple = true`
 /// such a name starts a new address, and so does the name after a county.
+///
+/// The detail of a single address starts after the leading run of adjacent
+/// names. A deeper name found further on still refines the region, but the
+/// text in between stays in the detail so nothing is lost.
 fn scan(
   text : StringView,
   hints : Map[String, String],
   multiple~ : Bool,
 ) -> Array[Address] {
   let source = Source::new(text)
+  let chars = source.chars
   let results : Array[Address] = []
   let mut draft = Draft::new()
-  let mut detail_start = 0
+  let mut run_end = 0
   let mut i = 0
-  while i < source.chars.length() {
-    let matches = name_trie.matches_at(source.chars, i)
-    let hint_for = (m : NameMatch) => {
-      match hints.get(source.slice(i, m.end)) {
-        Some(code) => normalize_adcode(code)
-        None => None
-      }
-    }
-    let mut accepted : (NameMatch, Choice)? = matches
-      .iter()
-      .filter_map(m => {
-        choose(m.entries, draft.region, hint_for(m)).map(c => (m, c))
-      })
-      .head()
-    if accepted is None && multiple && draft.region is Some(_) {
-      accepted = matches
-        .iter()
-        .filter_map(m => choose(m.entries, None, hint_for(m)).map(c => (m, c)))
-        .head()
-      if accepted is Some(_) {
+  while i < chars.length() {
+    let mut reading = best_reading(source, i, draft.region, hints)
+    if reading is None && multiple && draft.region is Some(_) {
+      reading = best_reading(source, i, None, hints)
+      if reading is Some(_) {
         results.push(draft.finish(""))
         draft = Draft::new()
       }
     }
-    guard accepted is Some((found, choice)) else {
+    guard reading is Some({ end, choice, }) else {
       i += 1
       continue
     }
+    if draft.mentions.is_empty() || skip_separators(chars, run_end) == i {
+      run_end = end
+    }
     draft.mentions.push({
       region: choice.region,
-      text: source.slice(i, found.end),
+      text: source.slice(i, end),
       start: source.offsets[i],
-      end: source.offsets[found.end],
+      end: source.offsets[end],
     })
     draft.region = Some(choice.region)
     draft.alternatives = choice.alternatives
-    i = found.end
-    detail_start = found.end
+    i = end
     if choice.region.level is County {
       if multiple {
         results.push(draft.finish(""))
@@ -168,9 +273,7 @@ fn scan(
       results.push(draft.finish(""))
     }
   } else {
-    results.push(
-      draft.finish(source.slice(detail_start, source.chars.length())),
-    )
+    results.push(draft.finish(source.slice(run_end, chars.length())))
   }
   results
 }

@@ -4,6 +4,7 @@
 priv struct NameEntry {
   region : Region
   weak : Bool
+  short : Bool
 }
 
 ///|
@@ -34,7 +35,7 @@ let name_trie : TrieNode = {
   let root = TrieNode::new()
   for region in registry.regions {
     for known in aliases_of(region) {
-      root.insert(known.text, { region, weak: known.weak, })
+      root.insert(known.text, { region, weak: known.weak, short: known.short, })
     }
   }
   root

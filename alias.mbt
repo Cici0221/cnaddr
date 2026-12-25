@@ -7,6 +7,9 @@
 priv struct Alias {
   text : String
   weak : Bool
+  /// A short form with the administrative suffix removed, such as "南京"
+  /// for 南京市. Short forms are also what streets are named after.
+  short : Bool
 }
 
 ///|
@@ -49,18 +52,38 @@ fn strip_ethnic_names(name : StringView) -> StringView {
 }
 
 ///|
+/// An official name, or a short form that still ends in 州, 县 or 旗.
 fn strong(text : StringView) -> Alias {
-  { text: text.to_owned(), weak: false, }
+  { text: text.to_owned(), weak: false, short: false, }
 }
 
 ///|
+/// A name that only counts below an already recognized region.
 fn weak(text : StringView) -> Alias {
-  { text: text.to_owned(), weak: true, }
+  { text: text.to_owned(), weak: true, short: true, }
+}
+
+///|
+/// A suffix-free short form that counts anywhere except in a street name.
+fn short(text : StringView) -> Alias {
+  { text: text.to_owned(), weak: false, short: true, }
 }
 
 ///|
 /// Names that are shared by many unrelated places and say nothing alone.
 const GENERIC_NAMES : String = "城区|郊区|矿区"
+
+///|
+/// Short forms of county-level cities that are also ordinary words, common
+/// street names or mountains. They are still recognized below a province or
+/// city, as in "福建南安".
+const EVERYDAY_WORDS : String =
+  #|东方|合作|大理|东兴|大安|永安|新民|新乐|永康|福安|高安|高平|开平|安宁|文山|江山|灯塔|磐石|龙泉|龙井|龙口|石狮|长乐|明光|文昌|凤城|海城|兴城|南安|北安|宁安|天门|玉门|津市|界首|赤壁|沙河|三河|临江|东港|平湖|庐山|韶山|峨眉山|武夷山|井冈山|五指山
+
+///|
+fn is_everyday_word(name : StringView) -> Bool {
+  EVERYDAY_WORDS.split("|").any(n => n == name)
+}
 
 ///|
 fn is_generic_name(name : String) -> Bool {
@@ -78,11 +101,11 @@ fn aliases_of(region : Region) -> Array[Alias] {
   match region.level {
     Province =>
       match special_province_aliases.get(name) {
-        Some(short) => out.push(strong(short))
+        Some(bare) => out.push(short(bare))
         None =>
           for suffix in ["特别行政区", "自治区", "省", "市"] {
-            if name.strip_suffix(suffix) is Some(short) {
-              out.push(strong(short))
+            if name.strip_suffix(suffix) is Some(bare) {
+              out.push(short(bare))
               break
             }
           }
@@ -94,12 +117,12 @@ fn aliases_of(region : Region) -> Array[Alias] {
           out.push(strong("\{base}州"))
           out.push(weak(base))
         }
-      } else if name.strip_suffix("市") is Some(short) {
-        out.push(strong(short))
-      } else if name.strip_suffix("地区") is Some(short) {
-        out.push(weak(short))
-      } else if name.strip_suffix("盟") is Some(short) {
-        out.push(weak(short))
+      } else if name.strip_suffix("市") is Some(bare) {
+        out.push(short(bare))
+      } else if name.strip_suffix("地区") is Some(bare) {
+        out.push(weak(bare))
+      } else if name.strip_suffix("盟") is Some(bare) {
+        out.push(weak(bare))
       }
     County =>
       if name.strip_suffix("自治县") is Some(rest) {
@@ -113,10 +136,14 @@ fn aliases_of(region : Region) -> Array[Alias] {
         if base.length() >= 2 {
           out.push(strong("\{base}旗"))
         }
-      } else if name.strip_suffix("市") is Some(short) && short.length() >= 2 {
-        // County-level cities such as 昆山市 are often written without 市,
-        // but names like 东方 are also ordinary words, so require context.
-        out.push(weak(short))
+      } else if name.strip_suffix("市") is Some(bare) && bare.length() >= 2 {
+        // County-level cities such as 昆山市 are often written without 市.
+        // A few of those short forms are everyday words and need context.
+        if is_everyday_word(bare) {
+          out.push(weak(bare))
+        } else {
+          out.push(short(bare))
+        }
       }
   }
   out

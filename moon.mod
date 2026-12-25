@@ -15,12 +15,12 @@ version = "0.1.0"
 
 readme = "README.mbt.md"
 
-repository = ""
+repository = "https://github.com/Cici0221/cnaddr"
 
 license = "Apache-2.0"
 
-keywords = [ ]
+keywords = [ "chinese", "address", "adcode", "geocoding", "region", "parser" ]
 
 preferred_target = "wasm"
 
-description = ""
+description = "Recognize the province, city and county in Chinese addresses and free text, with division codes. A MoonBit redesign of cpca."

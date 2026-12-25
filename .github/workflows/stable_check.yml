@@ -44,3 +44,7 @@ jobs:
       - name: moon test --release
         run: |
           moon test --target all --release
+
+      - name: compare with cpca reference results
+        run: |
+          moon run cmd/compare --release -- testdata/cpca_reference.tsv 3 96

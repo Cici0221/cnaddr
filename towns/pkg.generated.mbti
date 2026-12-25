@@ -1,0 +1,25 @@
+// Generated file, DON'T EDIT IT
+package "Cici0221/cnaddr/towns"
+
+import {
+  "Cici0221/cnaddr",
+}
+
+// Values
+pub fn extract(StringView, hints? : Map[String, String]) -> Array[@cnaddr.Address]
+
+pub fn gazetteer() -> @cnaddr.Gazetteer
+
+pub fn lookup(StringView) -> @cnaddr.Region?
+
+pub fn parse(StringView, hints? : Map[String, String]) -> @cnaddr.Address
+
+pub fn towns_of(@cnaddr.Region) -> Array[@cnaddr.Region]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

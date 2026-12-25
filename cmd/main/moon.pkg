@@ -1,5 +1,6 @@
 import {
   "Cici0221/cnaddr",
+  "Cici0221/cnaddr/towns",
   "moonbitlang/core/env",
   "moonbitlang/core/async/fs",
 }

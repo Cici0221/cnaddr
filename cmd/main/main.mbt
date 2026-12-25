@@ -55,6 +55,9 @@ fn main {
         file = Some(path)
         continue rest
       }
+      ["--file"] => fail("--file needs a path\n\n\{USAGE}")
+      [flag, ..] if flag.has_prefix("--") =>
+        fail("unknown option \{flag}\n\n\{USAGE}")
       [text, .. rest] => {
         texts.push(text)
         continue rest

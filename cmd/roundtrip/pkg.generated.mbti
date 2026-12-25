@@ -1,0 +1,16 @@
+// Generated file, DON'T EDIT IT
+package "Cici0221/cnaddr/cmd/roundtrip"
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Compare, Eq, Hash)
+type Outcome
+
+type Tally
+
+// Type aliases
+
+// Traits

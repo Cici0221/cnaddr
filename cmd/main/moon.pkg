@@ -1,0 +1,5 @@
+// import {
+//   "Cici0221/cnaddr" @lib,
+// }
+
+pkgtype(kind: "executable")

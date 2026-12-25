@@ -48,3 +48,7 @@ jobs:
       - name: compare with cpca reference results
         run: |
           moon run cmd/compare --release -- testdata/cpca_reference.tsv 3 94
+
+      - name: round-trip every region in every writing style
+        run: |
+          moon run cmd/roundtrip --release -- 5 100

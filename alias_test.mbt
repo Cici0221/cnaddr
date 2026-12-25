@@ -178,7 +178,7 @@ test "ambiguous names list the alternatives" {
   let address = @cnaddr.parse("鼓楼区湖南路")
   assert_true(address.is_ambiguous())
   json_inspect(address.alternatives.map(r => r.full_name()), content=[
-    "江苏省徐州市鼓楼区", "福建省福州市鼓楼区", "河南省开封市鼓楼区",
+    "福建省福州市鼓楼区", "江苏省徐州市鼓楼区", "河南省开封市鼓楼区",
   ])
   assert_false(@cnaddr.parse("南京鼓楼区湖南路").is_ambiguous())
 }
@@ -189,4 +189,39 @@ test "search lists every meaning of a name" {
     "吉林省", "吉林市",
   ])
   json_inspect(@cnaddr.search("不存在的地方").map(r => r.name), content=[])
+}
+
+///|
+test "a district name shared by several cities defaults to its usual meaning" {
+  inspect(
+    adcode_of("南山区科技园深南花园"),
+    content=(
+      #|440305
+    ),
+  )
+  inspect(
+    adcode_of("朝阳区建国路89号"),
+    content=(
+      #|110105
+    ),
+  )
+  inspect(
+    adcode_of("白云区机场路"),
+    content=(
+      #|440111
+    ),
+  )
+  // Context still overrides the default.
+  inspect(
+    adcode_of("鹤岗市南山区"),
+    content=(
+      #|230404
+    ),
+  )
+  inspect(
+    adcode_of("贵阳白云区"),
+    content=(
+      #|520113
+    ),
+  )
 }

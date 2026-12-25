@@ -36,7 +36,7 @@ priv struct Choice {
 /// Inside a context the name must denote something strictly below the
 /// context region. Without one, weak names are rejected. Among the remaining
 /// candidates the highest level wins, then the hinted adcode, then the
-/// smallest adcode.
+/// meaning that is most common in real addresses, then the smallest adcode.
 fn choose(
   entries : Array[NameEntry],
   context : Region?,
@@ -57,7 +57,7 @@ fn choose(
     return None
   }
   let same_level = candidates.filter(r => r.level == top)
-  same_level.sort_by_key(r => r.adcode)
+  same_level.sort_by_key(r => (prior_rank(r), r.adcode))
   let hinted = match hint {
     Some(code) => same_level.search_by(r => r.adcode == code)
     None => None

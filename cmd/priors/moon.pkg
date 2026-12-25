@@ -1,0 +1,11 @@
+import {
+  "Cici0221/cnaddr",
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
+}
+
+// File access is only available on these backends.
+
+supported_targets = "wasm+native"
+
+pkgtype(kind: "executable")

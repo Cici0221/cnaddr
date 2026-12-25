@@ -54,12 +54,35 @@ fn classify(reference : String, ours : String) -> Difference? {
 }
 
 ///|
+/// Translates a reference adcode to the division in force, so that both
+/// sides are compared on today's divisions.
+///
+/// The reference results use an older table. A retired code becomes what
+/// replaced it. The bookkeeping codes of that table, such as 310100 for the
+/// "city" between 上海市 and its districts, become the region above them.
+fn today(reference : String) -> String {
+  if reference == "-" {
+    return reference
+  }
+  let region = match @cnaddr.resolve_code(reference) {
+    Some(region) => Some(region)
+    None =>
+      match @cnaddr.lookup(reference[0:4]) {
+        Some(city) => Some(city)
+        None => @cnaddr.lookup(reference[0:2])
+      }
+  }
+  region.map(r => r.adcode).unwrap_or(reference)
+}
+
+///|
 /// Compares `cnaddr.parse` with recorded reference results.
 ///
 /// usage: moon run cmd/compare -- <reference.tsv> [examples-per-kind] [min-agreement-percent]
 ///
 /// Each line of the reference file is `adcode<TAB>text`, with `-` for "no
-/// region". Exits with an error when agreement falls below the minimum.
+/// region". Reference codes are first translated to today's divisions.
+/// Exits with an error when agreement falls below the minimum.
 fn main {
   guard @env.args() is [_, path, .. options] else {
     println(
@@ -81,7 +104,7 @@ fn main {
   let mut agreed = 0
   for line in @fs.read_lines(path) {
     guard line.split_once("\t") is Some((reference, text)) else { continue }
-    let reference = reference.to_owned()
+    let reference = today(reference.to_owned())
     let ours = @cnaddr.parse(text).adcode().unwrap_or("-")
     total += 1
     match classify(reference, ours) {

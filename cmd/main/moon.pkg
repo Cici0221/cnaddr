@@ -1,5 +1,7 @@
-// import {
-//   "Cici0221/cnaddr" @lib,
-// }
+import {
+  "Cici0221/cnaddr",
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
+}
 
 pkgtype(kind: "executable")

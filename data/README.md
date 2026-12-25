@@ -23,11 +23,22 @@ described in that project's README.
 
 The generator follows each retired record forward to the divisions in force.
 A successor marked with a year took only part of the area in that year; such
-successors are used only when no other successor is listed. When an area
-ended up divided, the record points at the region directly above all the
-parts and lists the parts. Retired prefectures, which the file gives no
-successors for, are placed by where their counties went. 84 of the 3,612
-retired records cannot be placed this way and are left out.
+successors are used only when no other successor is listed. Then:
+
+- One division in force: the record points at it.
+- Several, one of which still has the record's own name: that one. 法库县
+  moved from 铁岭 to 沈阳 and is still 法库县; the others only received parts.
+- Several otherwise: the area was divided. The record points at the region
+  directly above all the parts and lists the parts. For 3 records the parts
+  lie in different cities, so that region is the province.
+- Retired prefectures, for which the file gives no successors: the division
+  of the same province whose name has the same stem (承德地区 → 承德市), or
+  else the region above where their counties went. This is an inference
+  from names, and a few come out coarser than they could be: 淮阴地区 is
+  placed under 江苏省 although it became 淮安市.
+
+Of the 3,612 records not in force, 3,539 become rows. The other 73 ended
+with a change of area only; their code and name are still in force.
 
 ## coordinates_cpca.csv
 

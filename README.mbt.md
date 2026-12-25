@@ -9,7 +9,7 @@
 
 它解决的是这样一类问题：手里有一批地址、招标公告、企业名录或物流单，文字里只写了"河源市教育局"或"鼓楼区湖南路 1 号"，需要知道它属于哪个省、哪个市，才能按地区筛选、统计或补全。
 
-- 区划数据是 2025 年的国家代码表，共 3212 个省、市、区县。
+- 区划数据是 2025 年的国家代码表，共 3212 个省、市、区县；另有一个可选的子包，带 38,785 个乡镇街道。
 - 认得 1981 年以来撤销和改名的 3500 多个旧地名和旧代码："重庆市开县""上海闸北区""湖北襄樊"会对应到今天的开州区、静安区、襄阳市。
 - 功能上对标 Python 的 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)，并在它经常出错的几个地方重新做了设计，见[与 cpca 的差异](#与-cpca-的差异)。
 
@@ -142,6 +142,53 @@ test "retired names and codes" {
 
 被拆分的旧区划（如邯郸县）在地址里只能认到它上一级的邯郸市，`alternatives` 会列出今天分属的各区。
 
+### 乡镇街道
+
+默认只认到区县，这样核心包保持小巧。需要乡镇一级时引入子包 `Cici0221/cnaddr/towns`：
+
+```
+import {
+  "Cici0221/cnaddr",
+  "Cici0221/cnaddr/towns",
+}
+```
+
+```mbt nocheck
+///|
+test "towns" {
+  let address = @towns.parse("北京市海淀区中关村街道丹棱街5号")
+  guard address.town is Some(town) else { fail("no town") }
+  inspect(town.name, content="中关村街道")
+  inspect(address.adcode().unwrap_or("-"), content="110108011")
+  inspect(address.detail, content="丹棱街5号")
+  // A town name that is unique within the city is found without its county.
+  inspect(
+    @towns.parse("苏州市花桥镇光明路").format(),
+    content="江苏省苏州市昆山市花桥镇光明路",
+  )
+}
+```
+
+全国有 82 个"城关镇"、几十个"太平镇"。所以乡镇名只在它所属的区县之后才算数；跟在市或省后面时，只有该范围内独此一个才算。单独出现的乡镇名不识别。
+
+子包做的事只是往识别器里加地名。你也可以加自己的：开发区、园区、商圈，只要给一个九位代码（前六位是所在区县）和名称。
+
+```mbt check
+///|
+test "adding your own places" {
+  let gazetteer = @cnaddr.Gazetteer::standard().with_places([
+    { adcode: "110108900", name: "中关村软件园", },
+  ])
+  let address = @cnaddr.parse(
+    "北京市海淀区中关村软件园二期8号楼",
+    gazetteer~,
+  )
+  guard address.town is Some(park) else { fail("no place") }
+  inspect(park.name, content="中关村软件园")
+  inspect(address.detail, content="二期8号楼")
+}
+```
+
 ### 查区划代码
 
 ```mbt check
@@ -183,10 +230,12 @@ $ moon run cmd/main -- --file addresses.txt
 | `successors(adcode)` | 一个代码（含已撤销的）今天对应的区划，被拆分时有多个 |
 | `resolve_code(adcode)` | 一个代码今天应归到的那一个区划 |
 | `provinces()` | 全部省级区划 |
+| `Gazetteer::standard / with_places / lookup / places_in` | 识别器认得的地名集合；可以加入区县以下的地名 |
+| `@towns.parse / extract / lookup / towns_of / gazetteer` | 子包：带乡镇街道的识别 |
 | `Region::parent / children / path / full_name / belongs_to / former_names` | 上下级关系和曾用名 |
 | `Address::region / adcode / format / is_empty / is_ambiguous / uses_former_name` | 结果的常用读法 |
 
-`Address` 的字段：`province`、`city`、`county`、`detail`、`mentions`（每个被识别的名称、位置，以及用到的旧名）、`alternatives`。直辖市的区和省直辖的县级市没有"市"这一级，`city` 为空。
+`Address` 的字段：`province`、`city`、`county`、`town`（只在用了带乡镇的识别器时有值）、`detail`、`mentions`（每个被识别的名称、位置，以及用到的旧名）、`alternatives`。直辖市的区和省直辖的县级市没有"市"这一级，`city` 为空。
 
 ## 与 cpca 的差异
 
@@ -195,18 +244,18 @@ $ moon run cmd/main -- --file addresses.txt
 ```
 $ moon run cmd/compare --release -- testdata/cpca_reference.tsv
 addresses: 16937
-same adcode: 16072 (94.89%)
+same adcode: 16082 (94.95%)
 
 only the reference finds a region: 270
-cnaddr is more specific: 194
+cnaddr is more specific: 195
 different place: 322
 only cnaddr finds a region: 41
-the reference is more specific: 38
+the reference is more specific: 27
 ```
 
-865 条不一致主要来自下面这些有意的设计。这个归类是抽样阅读后得出的，没有逐条核对，也没有独立的标准答案；其中既有 cnaddr 更准的，也有 cpca 更准的。
+855 条不一致主要来自下面这些有意的设计。这个归类是抽样阅读后得出的，没有逐条核对，也没有独立的标准答案；其中既有 cnaddr 更准的，也有 cpca 更准的。
 
-**旧地名。** 这批地址里有两百多条写的是已撤销的区，如闸北区、萝岗区、卢湾区。cpca 的数据表里没有它们，只能认到市，或者完全认不出；cnaddr 给出静安区、黄埔区。"cnaddr 更细"的 194 条和"只有 cnaddr 认出"的 41 条大多是这种情况。
+**旧地名。** 这批地址里有两百多条写的是已撤销的区，如闸北区、萝岗区、卢湾区。cpca 的数据表里没有它们，只能认到市，或者完全认不出；cnaddr 给出静安区、黄埔区。"cnaddr 更细"的 195 条和"只有 cnaddr 认出"的 41 条大多是这种情况。
 
 **路名不当作城市。** cpca 把"南京西路 1266 号""中山北路 3185 号""延安西路 895 号"分别判给南京市、中山市、延安市。cnaddr 规定：去掉"省/市"后缀的简称，如果后面跟着"路、街、巷、大道、大街"（中间可以有方位词和序号），就是路名。"只有 cpca 认出"的 270 条里，抽样看到的大多属于这一类。
 
@@ -220,13 +269,13 @@ the reference is more specific: 38
 
 **两种切法取能继续往下认的那种。** "青岛市南区"可以切成"青岛市＋南区"或"青岛＋市南区"，cnaddr 选后者，因为它能认到区。
 
-**一条地址是一组挨着的地名。** `parse` 从第一个地名开始，往后接受紧挨着的、或隔了不超过 8 个字的下级地名；再远的不算同一条地址。cpca 不限距离，所以对"A 地址……；B 地址……"这种一行写了多处的文本，它会把后面的区拼到前面的市上。"cpca 更细"的 38 条多数是这种情况。
+**一条地址是一组挨着的地名。** `parse` 从第一个地名开始，往后接受紧挨着的、或隔了不超过 8 个字的下级地名；再远的不算同一条地址。cpca 不限距离，所以对"A 地址……；B 地址……"这种一行写了多处的文本，它会把后面的区拼到前面的市上。"cpca 更细"的 27 条多数是这种情况。
 
 **详细地址不重复、不丢中间的字。** `detail` 是第一个地名之后、去掉各个地名本身的全部文字。"南京市湖南路1号鼓楼区"得到鼓楼区和"湖南路1号"。第一个地名之前的文字不在结果里，位置可以从 `mentions[0].start` 得到。
 
 ## 已知限制
 
-- 只到区县一级，不含乡镇街道。
+- 乡镇街道要用子包，且只认全称（"花桥镇"），不认去掉后缀的简称（"花桥"）；不含村和社区。乡镇没有历史变更记录。
 - 旧地名的记录从 1981 年开始。3612 条已撤销的记录里有 84 条无法对应到今天的某一个区划或同一个上级，没有收录。
 - 被拆分的旧区划只能认到上一级。
 - 经纬度沿用 cpca 的旧表，只有代码和名称都没变的 3069 个区划有，2025 年新设的没有。
@@ -248,6 +297,7 @@ moon run cmd/priors --release -- testdata/cpca_reference.tsv          # 重新�
 
 ## 来源与许可
 
+- 乡镇街道名称来自 [xiangyuecn/AreaCity-JsSpider-StatsGov](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov)（MIT License）2026 年 4 月采集的数据。
 - 现行区划代码和 1981 年以来的变更记录来自 [yescallop/areacodes](https://github.com/yescallop/areacodes)（CC0 1.0），其原始来源是民政部和国家地名信息库公布的数据。
 - 算法思路和测试用例参考 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)（MIT License，Copyright (c) 2018 QinYuan Du）。实现为重新设计，没有逐行翻译。经纬度和 `testdata/cpca_reference.tsv` 里的地址也取自 cpca 仓库。
 - 各数据文件的来历见 [`data/README.md`](data/README.md)，许可声明见 [`NOTICE`](NOTICE)。

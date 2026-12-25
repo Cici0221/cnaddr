@@ -41,3 +41,11 @@ under CC0 1.0:
 
   data/divisions_2025.txt       copied from data/2025.txt
   data/division_history.csv     copied from result.csv
+
+This product also includes data from AreaCity-JsSpider-StatsGov
+(https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov), distributed
+under the MIT License, Copyright (c) 2019 xiangyuecn, with the same
+permission notice as above:
+
+  data/towns.csv                derived from
+                                src/采集到的数据/ok_data_level4.csv

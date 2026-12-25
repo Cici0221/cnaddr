@@ -2,7 +2,8 @@
 
 Everything the library knows is generated from the files in this directory by
 `moonx tools/gen_data.mbtx`, which writes `divisions_table.mbt`,
-`history_table.mbt` and `name_priors_table.mbt` in the module root.
+`history_table.mbt` and `name_priors_table.mbt` in the module root and
+`towns/towns_table.mbt`.
 
 ## divisions_2025.txt
 
@@ -35,6 +36,22 @@ A representative longitude and latitude per division, from
 (`cpca/resources/adcodes.csv`, MIT License, Copyright (c) 2018 QinYuan Du).
 That table is older than the 2025 list, so a coordinate is used only when both
 the code and the name are still the same; 3,069 divisions have one.
+
+## towns.csv
+
+38,785 townships, towns and subdistricts (乡、镇、街道) as `adcode,name`,
+where the nine-digit code starts with the code of the county the town is in.
+Derived from
+[xiangyuecn/AreaCity-JsSpider-StatsGov](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov)
+(`src/采集到的数据/ok_data_level4.csv`, MIT License), collected in April 2026
+from the statistics bureau and other public sources: the rows of depth 3,
+with the first nine digits of `ext_id` and the full name `ext_name`.
+
+Left out: 392 rows whose code ends in `000`, which stand in for county-level
+cities that have no towns of their own, and 11 rows whose county is not in
+`divisions_2025.txt`. The generator refuses a town whose county is not in
+force. The table goes into the `towns` package only, so the core package
+does not grow.
 
 ## name_priors.csv
 

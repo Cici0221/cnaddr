@@ -1,33 +1,59 @@
 # Data files
 
-## adcodes.csv
+Everything the library knows is generated from the files in this directory by
+`moonx tools/gen_data.mbtx`, which writes `divisions_table.mbt`,
+`history_table.mbt` and `name_priors_table.mbt` in the module root.
 
-Province-, city- and county-level divisions with a representative
-longitude and latitude. Copied unchanged from
+## divisions_2025.txt
+
+The 3,212 province-, prefecture- and county-level division codes in force at
+the end of 2025, one `code name` per line. Copied unchanged from
+[yescallop/areacodes](https://github.com/yescallop/areacodes) (`data/2025.txt`,
+CC0 1.0), which takes it from the national place-name database
+(国家地名信息库).
+
+## division_history.csv
+
+Every code used since 1981 with the years it was in use and the codes that
+took over its area. Copied from the same project (`result.csv`, CC0 1.0),
+with the byte order mark removed. Its sources are the yearly code tables and
+change notices of the Ministry of Civil Affairs; the column meanings are
+described in that project's README.
+
+The generator follows each retired record forward to the divisions in force.
+A successor marked with a year took only part of the area in that year; such
+successors are used only when no other successor is listed. When an area
+ended up divided, the record points at the region directly above all the
+parts and lists the parts. Retired prefectures, which the file gives no
+successors for, are placed by where their counties went. 84 of the 3,612
+retired records cannot be placed this way and are left out.
+
+## coordinates_cpca.csv
+
+A representative longitude and latitude per division, from
 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)
 (`cpca/resources/adcodes.csv`, MIT License, Copyright (c) 2018 QinYuan Du).
-
-The table reflects the divisions as of that project's last data update. Later
-changes to the national list are not included yet.
+That table is older than the 2025 list, so a coordinate is used only when both
+the code and the name are still the same; 3,069 divisions have one.
 
 ## name_priors.csv
 
-Twenty-six district names are used by more than one city (朝阳区, 南山区,
-鼓楼区 and so on). When such a name appears with no province or city around it,
-cnaddr has to pick one. This file records which one to prefer.
+Some district names are used by more than one city (朝阳区, 南山区, 鼓楼区
+and so on). When such a name appears with no province or city around it,
+cnaddr has to pick one.
 
-Each row is `name,adcode,count`. `count` is how many times that district was
-selected *by context* when cnaddr was run over the 18,367 company addresses in
-cpca's `tests/addr.csv`: only addresses where the district name directly
-follows a recognized province or city were counted, so the count never depends
-on the default choice itself.
+Each row is `name,adcode,count`: how many times that district was selected
+*by context* in the 16,937 company addresses of `testdata/cpca_reference.tsv`.
+Only a district name that directly follows another recognized name is
+counted, so a count never depends on the default it helps to decide. The file
+is the output of
 
-The corpus is a list of company addresses, so the counts lean towards large
-commercial cities. Candidates that never occurred are not listed and fall back
-to adcode order. Callers who know better can pass `hints`.
+    moon run cmd/priors --release -- testdata/cpca_reference.tsv
 
-## Regenerating the MoonBit tables
+The generator turns a name into a default only when the evidence is clear:
+its leading candidate was meant at least 10 times and at least 5 times as
+often as the runner-up. Other names fall back to adcode order.
 
-    moonx tools/gen_data.mbtx
-
-rewrites `adcodes_table.mbt` and `name_priors_table.mbt` from the CSV files.
+The addresses were collected some years ago and are company addresses, so
+the counts lean towards large commercial cities and say nothing about
+districts created since. Callers who know better can pass `hints`.

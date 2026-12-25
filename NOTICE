@@ -28,9 +28,16 @@ which is distributed under the MIT License:
 
 Files taken from cpca:
 
-  data/adcodes.csv              copied from cpca/resources/adcodes.csv
+  data/coordinates_cpca.csv     copied from cpca/resources/adcodes.csv
   testdata/cpca_reference.tsv   addresses from tests/addr.csv, each paired with
                                 the adcode that cpca 0.5.5 returns for it
 
 The test cases in parse_test.mbt and extract_test.mbt restate the inputs and
 expected results of cpca's tests/test_cpca.py.
+
+This product also includes data from yescallop/areacodes
+(https://github.com/yescallop/areacodes), dedicated to the public domain
+under CC0 1.0:
+
+  data/divisions_2025.txt       copied from data/2025.txt
+  data/division_history.csv     copied from result.csv

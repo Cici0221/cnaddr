@@ -9,7 +9,9 @@
 
 它解决的是这样一类问题：手里有一批地址、招标公告、企业名录或物流单，文字里只写了"河源市教育局"或"鼓楼区湖南路 1 号"，需要知道它属于哪个省、哪个市，才能按地区筛选、统计或补全。
 
-功能上对标 Python 的 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)，并在它经常出错的几个地方重新做了设计，见[与 cpca 的差异](#与-cpca-的差异)。
+- 区划数据是 2025 年的国家代码表，共 3212 个省、市、区县。
+- 认得 1981 年以来撤销和改名的 3500 多个旧地名和旧代码："重庆市开县""上海闸北区""湖北襄樊"会对应到今天的开州区、静安区、襄阳市。
+- 功能上对标 Python 的 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)，并在它经常出错的几个地方重新做了设计，见[与 cpca 的差异](#与-cpca-的差异)。
 
 ## 安装
 
@@ -105,6 +107,41 @@ test "ambiguous district names" {
 }
 ```
 
+### 旧地名和旧代码
+
+区划每年都在调整。旧合同、旧档案、身份证号的前六位，用的都是当年的名称和代码。`parse` 遇到已撤销的名称时给出今天的区划，并在 `mentions` 里记下原文用的是哪个旧名。
+
+```mbt check
+///|
+test "retired names and codes" {
+  let address = @cnaddr.parse("重庆市开县人民路1号")
+  inspect(address.format(), content="重庆市开州区人民路1号")
+  assert_true(address.uses_former_name())
+  // 开县 belonged to 四川 until 1997; an address from then still resolves.
+  inspect(
+    @cnaddr.parse("四川省万县市开县").format(),
+    content="重庆市开州区",
+  )
+  // The first six digits of an identity card number are the code of the
+  // time. 310108 was 闸北区, merged into 静安区 in 2015.
+  json_inspect(@cnaddr.successors("310108").map(r => r.full_name()), content=[
+    "上海市静安区",
+  ])
+  // 邯郸县 was divided between two districts in 2016.
+  json_inspect(@cnaddr.successors("130421").map(r => r.name), content=[
+    "邯山区", "丛台区",
+  ])
+  guard @cnaddr.lookup("500154") is Some(kaizhou) else { fail("no region") }
+  json_inspect(kaizhou.former_names().map(f => (f.name, f.adcode, f.until)), content=[
+    ["开县", "512222", 1992],
+    ["开县", "511221", 1997],
+    ["开县", "500234", 2016],
+  ])
+}
+```
+
+被拆分的旧区划（如邯郸县）在地址里只能认到它上一级的邯郸市，`alternatives` 会列出今天分属的各区。
+
 ### 查区划代码
 
 ```mbt check
@@ -141,54 +178,60 @@ $ moon run cmd/main -- --file addresses.txt
 |---|---|
 | `parse(text, hints?)` | 解析一条地址，返回 `Address` |
 | `extract(text, hints?)` | 找出文本里的所有地址，返回 `Array[Address]` |
-| `lookup(adcode)` | 按 2、4、6 或 12 位代码查 `Region` |
-| `search(name)` | 一个名称或简称可能指的所有 `Region` |
+| `lookup(adcode)` | 按 2、4、6 或 12 位代码查现行的 `Region` |
+| `search(name)` | 一个名称、简称或旧名可能指的所有现行 `Region` |
+| `successors(adcode)` | 一个代码（含已撤销的）今天对应的区划，被拆分时有多个 |
+| `resolve_code(adcode)` | 一个代码今天应归到的那一个区划 |
 | `provinces()` | 全部省级区划 |
-| `Region::parent / children / path / full_name / belongs_to / is_placeholder` | 上下级关系 |
-| `Address::region / adcode / format / is_empty / is_ambiguous` | 结果的常用读法 |
+| `Region::parent / children / path / full_name / belongs_to / former_names` | 上下级关系和曾用名 |
+| `Address::region / adcode / format / is_empty / is_ambiguous / uses_former_name` | 结果的常用读法 |
 
-`Address` 的字段：`province`、`city`、`county`、`detail`、`mentions`（每个被识别的名称及其位置）、`alternatives`。
+`Address` 的字段：`province`、`city`、`county`、`detail`、`mentions`（每个被识别的名称、位置，以及用到的旧名）、`alternatives`。直辖市的区和省直辖的县级市没有"市"这一级，`city` 为空。
 
 ## 与 cpca 的差异
 
-`cmd/compare` 把 cnaddr 和 cpca 0.5.5 在同一批地址上的结果逐条对比。数据是 cpca 仓库自带的 `tests/addr.csv`，去重后 16,937 条真实企业地址：
+`cmd/compare` 把 cnaddr 和 cpca 0.5.5 在同一批地址上的结果逐条对比。数据是 cpca 仓库自带的 `tests/addr.csv`，去重后 16,937 条真实企业地址。cpca 用的是旧区划表，对比前先把它给出的代码换算成今天的区划：
 
 ```
 $ moon run cmd/compare --release -- testdata/cpca_reference.tsv
 addresses: 16937
-same adcode: 16311 (96.30%)
+same adcode: 16072 (94.89%)
 
-only the reference finds a region: 277
-different place: 314
-the reference is more specific: 23
-cnaddr is more specific: 12
+only the reference finds a region: 270
+cnaddr is more specific: 194
+different place: 322
+only cnaddr finds a region: 41
+the reference is more specific: 38
 ```
 
-626 条不一致主要来自下面这些有意的设计。这个归类是抽样阅读后得出的，没有逐条核对，也没有独立的标准答案；其中既有 cnaddr 更准的，也有 cpca 更准的。
+865 条不一致主要来自下面这些有意的设计。这个归类是抽样阅读后得出的，没有逐条核对，也没有独立的标准答案；其中既有 cnaddr 更准的，也有 cpca 更准的。
 
-**路名不当作城市。** cpca 把"南京西路 1266 号""中山北路 3185 号""延安西路 895 号"分别判给南京市、中山市、延安市。cnaddr 规定：去掉"省/市"后缀的简称，如果后面跟着"路、街、巷、大道、大街"（中间可以有方位词和序号），就是路名。"只有 cpca 认出"的 277 条里，抽样看到的大多属于这一类。
+**旧地名。** 这批地址里有两百多条写的是已撤销的区，如闸北区、萝岗区、卢湾区。cpca 的数据表里没有它们，只能认到市，或者完全认不出；cnaddr 给出静安区、黄埔区。"cnaddr 更细"的 194 条和"只有 cnaddr 认出"的 41 条大多是这种情况。
+
+**路名不当作城市。** cpca 把"南京西路 1266 号""中山北路 3185 号""延安西路 895 号"分别判给南京市、中山市、延安市。cnaddr 规定：去掉"省/市"后缀的简称，如果后面跟着"路、街、巷、大道、大街"（中间可以有方位词和序号），就是路名。"只有 cpca 认出"的 270 条里，抽样看到的大多属于这一类。
 
 **也是普通词的简称需要上下文。** "大理""东方""三明""日照""中山"既是地名，也出现在"大理石""东方广场""三明治""日照充足""中山公园"里。cnaddr 对这类简称要求前面已经认出上级区划（"云南大理""广东中山"），或者写全称（"中山市"）。代价是"中山火炬开发区""龙口经济开发区"这样单独出现的简称认不出来。这份名单是人工挑的，见 `alias.mbt` 里的 `EVERYDAY_WORDS`。
 
 **两个字的县名要在词的开头。** "和县""新县"单独出现在"乡镇和县政府""创新县域"里不算；出现在开头、标点之后或上级区划之后才算。
 
-**重名的区按实际使用频率取默认值。** cpca 取数据表里先出现的那个，于是"朝阳区建国路"被判给长春，"西湖区文二路"被判给南昌。cnaddr 的默认顺序来自同一批地址里由上下文确定的次数（朝阳区：北京 842 次，长春 3 次），并在 `alternatives` 里给出其他候选。详见 [`data/README.md`](data/README.md)。
+**重名的区在证据充分时按实际使用频率取默认值。** cpca 取数据表里先出现的那个，于是"朝阳区建国路"被判给长春，"西湖区文二路"被判给南昌。cnaddr 统计了同一批地址里由上下文确定的次数（朝阳区：北京 821 次，长春 3 次），领先者出现不少于 10 次且不少于第二名的 5 倍时才作为默认，否则按代码顺序；其他候选始终列在 `alternatives` 里。详见 [`data/README.md`](data/README.md)。
 
 **自治州、自治县的日常叫法。** "长阳县""黔南州""凉山州"在 cpca 里认不出来，cnaddr 会从全称里去掉民族名称生成这些简称。
 
 **两种切法取能继续往下认的那种。** "青岛市南区"可以切成"青岛市＋南区"或"青岛＋市南区"，cnaddr 选后者，因为它能认到区。
 
-**一条地址是一组挨着的地名。** `parse` 从第一个地名开始，往后接受紧挨着的、或隔了不超过 8 个字的下级地名；再远的不算同一条地址。cpca 不限距离，所以对"A 地址……；B 地址……"这种一行写了多处的文本，它会把后面的区拼到前面的市上。"cpca 更细"的 23 条多数是这种情况。
+**一条地址是一组挨着的地名。** `parse` 从第一个地名开始，往后接受紧挨着的、或隔了不超过 8 个字的下级地名；再远的不算同一条地址。cpca 不限距离，所以对"A 地址……；B 地址……"这种一行写了多处的文本，它会把后面的区拼到前面的市上。"cpca 更细"的 38 条多数是这种情况。
 
 **详细地址不重复、不丢中间的字。** `detail` 是第一个地名之后、去掉各个地名本身的全部文字。"南京市湖南路1号鼓楼区"得到鼓楼区和"湖南路1号"。第一个地名之前的文字不在结果里，位置可以从 `mentions[0].start` 得到。
 
 ## 已知限制
 
 - 只到区县一级，不含乡镇街道。
-- 区划数据沿用 cpca 的数据文件，之后的区划调整尚未更新。例如开县已改为开州区，数据里只有后者。
+- 旧地名的记录从 1981 年开始。3612 条已撤销的记录里有 84 条无法对应到今天的某一个区划或同一个上级，没有收录。
+- 被拆分的旧区划只能认到上一级。
+- 经纬度沿用 cpca 的旧表，只有代码和名称都没变的 3069 个区划有，2025 年新设的没有。
 - 路名、普通词和地名的区分靠规则和人工名单，会有漏判和误判。
-- 重名区的默认顺序来自企业地址，偏向商业活动多的城市。
-- `city` 可能是"市辖区""省直辖县级行政区划"这类占位层级，可用 `Region::is_placeholder` 判断；`full_name` 和 `format` 会跳过它们。
+- 重名区的默认值来自一批较早的企业地址，偏向商业活动多的城市，也反映不了之后新设的区。
 - `extract` 不给出详细地址，`detail` 恒为空。
 - 写错或不可能成立的 `hints` 会被忽略，不报错。
 - 位置以 UTF-16 码元为单位，可以直接用来切原字符串。
@@ -198,13 +241,15 @@ cnaddr is more specific: 12
 ```
 moon check --deny-warn
 moon test
-moonx tools/gen_data.mbtx                                        # 由 data/*.csv 重新生成数据表
-moon run cmd/compare --release -- testdata/cpca_reference.tsv 5 96   # 与 cpca 对比，低于 96% 报错
+moonx tools/gen_data.mbtx                                             # 由 data/ 重新生成数据表
+moon run cmd/compare --release -- testdata/cpca_reference.tsv 5 94    # 与 cpca 对比，低于 94% 报错
+moon run cmd/priors --release -- testdata/cpca_reference.tsv          # 重新统计重名区的使用次数
 ```
 
 ## 来源与许可
 
-- 算法思路和测试用例参考 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)（MIT License，Copyright (c) 2018 QinYuan Du）。实现为重新设计，没有逐行翻译。
-- `data/adcodes.csv` 和 `testdata/cpca_reference.tsv` 里的地址取自 cpca 仓库，说明见 [`NOTICE`](NOTICE)。
+- 现行区划代码和 1981 年以来的变更记录来自 [yescallop/areacodes](https://github.com/yescallop/areacodes)（CC0 1.0），其原始来源是民政部和国家地名信息库公布的数据。
+- 算法思路和测试用例参考 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)（MIT License，Copyright (c) 2018 QinYuan Du）。实现为重新设计，没有逐行翻译。经纬度和 `testdata/cpca_reference.tsv` 里的地址也取自 cpca 仓库。
+- 各数据文件的来历见 [`data/README.md`](data/README.md)，许可声明见 [`NOTICE`](NOTICE)。
 - 本项目以 Apache-2.0 发布。
 - 开发过程使用了 AI 编程工具辅助编写代码、测试和文档。

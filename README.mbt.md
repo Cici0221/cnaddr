@@ -13,6 +13,8 @@
 - 认得 1981 年以来撤销和改名的 3500 多个旧地名和旧代码："重庆市开县""上海闸北区""湖北襄樊"会对应到今天的开州区、静安区、襄阳市。
 - 功能上对标 Python 的 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)，并在它经常出错的几个地方重新做了设计，见[与 cpca 的差异](#与-cpca-的差异)。
 
+**在线试用：<https://cici0221.github.io/cnaddr/>**（在浏览器里运行，不上传内容）
+
 ## 安装
 
 ```
@@ -327,6 +329,7 @@ moonx tools/gen_data.mbtx                                             # 由 data
 moon run cmd/compare --release -- testdata/cpca_reference.tsv 5 94    # 与 cpca 对比，低于 94% 报错
 moon run cmd/priors --release -- testdata/cpca_reference.tsv          # 重新统计重名区的使用次数
 moon run cmd/roundtrip --release -- 10 100                            # 认回测试，必测写法低于 100% 报错
+moon build --target js --release web && cp _build/js/release/build/web/web.js docs/cnaddr.js   # 更新演示页用的模块
 ```
 
 ## 来源与许可

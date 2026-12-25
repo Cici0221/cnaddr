@@ -9,6 +9,8 @@ pub struct Mention {
   start : Int32
   /// Offset just past the last matched UTF-16 code unit.
   end : Int32
+  /// Set when the text used a retired name, such as 开县 for 开州区.
+  former : FormerName?
 }
 
 ///|
@@ -75,4 +77,10 @@ pub fn Address::format(self : Address) -> String {
     Some(region) => "\{region.full_name()}\{self.detail}"
     None => self.detail
   }
+}
+
+///|
+/// Whether any part of the address was written with a retired name.
+pub fn Address::uses_former_name(self : Address) -> Bool {
+  self.mentions.any(m => m.former is Some(_))
 }

@@ -15,7 +15,11 @@ pub fn parse(StringView, hints? : Map[String, String]) -> Address
 
 pub fn provinces() -> Array[Region]
 
+pub fn resolve_code(StringView) -> Region?
+
 pub fn search(StringView) -> Array[Region]
+
+pub fn successors(StringView) -> Array[Region]
 
 // Errors
 
@@ -34,6 +38,15 @@ pub fn Address::format(Self) -> String
 pub fn Address::is_ambiguous(Self) -> Bool
 pub fn Address::is_empty(Self) -> Bool
 pub fn Address::region(Self) -> Region?
+pub fn Address::uses_former_name(Self) -> Bool
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct FormerName {
+  name : String
+  adcode : String
+  from : Int32
+  until : Int32
+}
 
 #derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)
 pub(all) enum Level {
@@ -48,6 +61,7 @@ pub struct Mention {
   text : String
   start : Int32
   end : Int32
+  former : FormerName?
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)
@@ -60,8 +74,8 @@ pub struct Region {
 }
 pub fn Region::belongs_to(Self, Self) -> Bool
 pub fn Region::children(Self) -> Array[Self]
+pub fn Region::former_names(Self) -> Array[FormerName]
 pub fn Region::full_name(Self) -> String
-pub fn Region::is_placeholder(Self) -> Bool
 pub fn Region::parent(Self) -> Self?
 pub fn Region::path(Self) -> Array[Self]
 

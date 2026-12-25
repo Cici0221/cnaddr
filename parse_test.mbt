@@ -15,7 +15,7 @@ fn row(address : @cnaddr.Address) -> Array[String] {
 ///|
 test "parse reproduces the cpca transform cases" {
   json_inspect(row(@cnaddr.parse("徐汇区虹漕路461号58号楼5楼")), content=[
-    "上海市", "市辖区", "徐汇区", "虹漕路461号58号楼5楼", "310104",
+    "上海市", "-", "徐汇区", "虹漕路461号58号楼5楼", "310104",
   ])
   json_inspect(row(@cnaddr.parse("泉州市洛江区万安塘西工业区")), content=[
     "福建省", "泉州市", "洛江区", "万安塘西工业区", "350504",
@@ -45,8 +45,7 @@ test "parse reproduces the cpca transform cases" {
   json_inspect(
     row(@cnaddr.parse("上海市浦东新区东明路街道三林路15号")),
     content=[
-      "上海市", "市辖区", "浦东新区", "东明路街道三林路15号",
-      "310115",
+      "上海市", "-", "浦东新区", "东明路街道三林路15号", "310115",
     ],
   )
   json_inspect(
@@ -64,7 +63,7 @@ test "parse reproduces the cpca transform cases" {
     "宁夏回族自治区", "-", "-", "", "640000",
   ])
   json_inspect(row(@cnaddr.parse("淮安市市辖区")), content=[
-    "江苏省", "淮安市", "市辖区", "", "320801",
+    "江苏省", "淮安市", "-", "", "320800",
   ])
 }
 
@@ -86,7 +85,7 @@ test "context outranks a hint whose region lies outside it" {
   json_inspect(
     row(@cnaddr.parse("朝阳区汉庭酒店大山子店", hints~)),
     content=[
-      "北京市", "市辖区", "朝阳区", "汉庭酒店大山子店", "110105",
+      "北京市", "-", "朝阳区", "汉庭酒店大山子店", "110105",
     ],
   )
   json_inspect(row(@cnaddr.parse("吉林省朝阳区不知道店", hints~)), content=[

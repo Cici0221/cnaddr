@@ -13,7 +13,7 @@ test "extract reproduces the cpca transform_text_with_addrs cases" {
       "你家在吉林省朝阳区，而我家在北京市朝阳区，太远了",
     ).map(summary),
     content=[
-      "吉林省/长春市/朝阳区 220104", "北京市/市辖区/朝阳区 110105",
+      "吉林省/长春市/朝阳区 220104", "北京市/-/朝阳区 110105",
     ],
   )
   json_inspect(
@@ -32,8 +32,7 @@ test "extract reproduces the cpca transform_text_with_addrs cases" {
       "分店位于徐汇区虹漕路461号58号楼5楼和泉州市洛江区万安塘西工业区以及南京鼓楼区",
     ).map(summary),
     content=[
-      "上海市/市辖区/徐汇区 310104", "福建省/泉州市/洛江区 350504",
-      "江苏省/南京市/鼓楼区 320106",
+      "上海市/-/徐汇区 310104", "福建省/泉州市/洛江区 350504", "江苏省/南京市/鼓楼区 320106",
     ],
   )
 }

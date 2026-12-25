@@ -74,12 +74,13 @@ test "two-character county names need a word boundary or a parent" {
 }
 
 ///|
-test "placeholder entries are never matched by their own names" {
-  // 500200 is a bookkeeping entry literally named 县.
+test "bookkeeping words are not place names" {
+  // Older tables had an entry literally named 县 under 重庆, which matched
+  // inside every county name. The word still must not match anything.
   inspect(
-    parsed("重庆市各区县渝北区"),
+    parsed("重庆市各区县渝中区"),
     content=(
-      #|重庆市渝北区 | 各区县
+      #|重庆市渝中区 | 各区县
     ),
   )
   inspect(

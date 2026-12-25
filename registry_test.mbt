@@ -32,23 +32,63 @@ test "parent, path and belongs_to follow the code hierarchy" {
 }
 
 ///|
-test "full_name skips the placeholder level under a municipality" {
+test "districts of a municipality hang directly under it" {
   guard @cnaddr.lookup("110105") is Some(chaoyang) else {
     fail("朝阳区 missing")
   }
-  inspect(chaoyang.full_name(), content="北京市朝阳区")
-  guard @cnaddr.lookup("469005") is Some(wenchang) else {
-    fail("文昌市 missing")
-  }
-  inspect(wenchang.full_name(), content="海南省文昌市")
+  inspect(
+    chaoyang.full_name(),
+    content=(
+      #|北京市朝阳区
+    ),
+  )
+  json_inspect(chaoyang.path().map(r => r.name), content=[
+    "北京市", "朝阳区",
+  ])
+  assert_true(@cnaddr.lookup("110100") is None)
+  guard @cnaddr.lookup("11") is Some(beijing) else { fail("北京市 missing") }
+  inspect(
+    beijing.children().length(),
+    content=(
+      #|16
+    ),
+  )
 }
 
 ///|
-test "coordinates are present for real places and absent for placeholders" {
+test "counties that report straight to a province have no city" {
+  guard @cnaddr.lookup("429004") is Some(xiantao) else {
+    fail("仙桃市 missing")
+  }
+  inspect(
+    xiantao.full_name(),
+    content=(
+      #|湖北省仙桃市
+    ),
+  )
+  guard @cnaddr.lookup("42") is Some(hubei) else { fail("湖北省 missing") }
+  // Cities and the directly administered counties together.
+  json_inspect(
+    hubei.children().filter(r => r.level is County).map(r => r.name),
+    content=["仙桃市", "潜江市", "天门市", "神农架林区"],
+  )
+}
+
+///|
+test "a city without districts has no children" {
+  guard @cnaddr.lookup("4419") is Some(dongguan) else {
+    fail("东莞市 missing")
+  }
+  assert_true(dongguan.children().is_empty())
+}
+
+///|
+test "coordinates are present where the older table had the same region" {
   guard @cnaddr.lookup("11") is Some(beijing) else { fail("北京市 missing") }
   assert_true(beijing.longitude is Some(_))
-  guard @cnaddr.lookup("130101") is Some(placeholder) else {
-    fail("130101 missing")
+  // 两江新区 was created in 2025, after that table was made.
+  guard @cnaddr.lookup("500157") is Some(liangjiang) else {
+    fail("两江新区 missing")
   }
-  assert_true(placeholder.longitude is None)
+  assert_true(liangjiang.longitude is None)
 }

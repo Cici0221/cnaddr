@@ -4,17 +4,18 @@
 pub(all) enum Level {
   /// 省、自治区、直辖市、特别行政区
   Province
-  /// 地级市、地区、自治州、盟，以及"市辖区"这类占位的地级单位
+  /// 地级市、地区、自治州、盟
   City
   /// 区、县、县级市、旗
   County
 }
 
 ///|
-/// One province-, city- or county-level administrative division of China.
+/// One province-, city- or county-level administrative division of China
+/// that is in force today.
 #derive(Debug, Eq, ToJson)
 pub struct Region {
-  /// Six-digit division code (GB/T 2260 style), e.g. `"320106"`.
+  /// Six-digit division code (GB/T 2260), e.g. `"320106"`.
   adcode : String
   /// Official full name, e.g. `"鼓楼区"`.
   name : String
@@ -23,6 +24,20 @@ pub struct Region {
   longitude : Double?
   /// Latitude of the region's representative point, when the data has one.
   latitude : Double?
+}
+
+///|
+/// A name and code that a division used to have, such as 开县 (500234) for
+/// what has been 开州区 since 2016.
+#derive(Debug, Eq, ToJson)
+pub struct FormerName {
+  name : String
+  /// The six-digit code in use together with that name.
+  adcode : String
+  /// First year the name was in use. The records start in 1981.
+  from : Int32
+  /// First year the name was no longer in use.
+  until : Int32
 }
 
 ///|
@@ -39,21 +54,12 @@ fn level_of_adcode(adcode : StringView) -> Level {
 }
 
 ///|
-/// Names the statistics bureau uses for a level that has no real government
-/// of its own, such as the "city" between 上海市 and 徐汇区.
-const PLACEHOLDER_NAMES : String = "市辖区|县|省直辖县级行政区划|自治区直辖县级行政区划"
-
-///|
-/// Whether this region is a bookkeeping entry rather than a real place name.
-///
-/// ```mbt check
-/// test {
-///   guard @cnaddr.lookup("310100") is Some(shanghai_city) else {
-///     fail("310100 should exist")
-///   }
-///   assert_true(shanghai_city.is_placeholder())
-/// }
-/// ```
-pub fn Region::is_placeholder(self : Region) -> Bool {
-  self.level is City && PLACEHOLDER_NAMES.split("|").any(n => n == self.name)
+/// The leading digits of a code that identify the region itself: "32" for
+/// 320000, "3201" for 320100, all six for a county.
+fn significant_digits(adcode : String) -> StringView {
+  match level_of_adcode(adcode) {
+    Province => adcode[0:2]
+    City => adcode[0:4]
+    County => adcode[:]
+  }
 }

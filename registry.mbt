@@ -1,12 +1,13 @@
 ///|
-/// All regions, sorted by adcode, with an index from adcode to position.
+/// All regions in force, sorted by adcode, with an index from adcode to
+/// position.
 priv struct Registry {
   regions : Array[Region]
   index : Map[String, Int32]
 }
 
 ///|
-let registry : Registry = build_registry(adcodes_table)
+let registry : Registry = build_registry(divisions_table)
 
 ///|
 fn parse_coordinate(text : StringView) -> Double? {
@@ -62,10 +63,11 @@ fn normalize_adcode(code : StringView) -> String? {
 }
 
 ///|
-/// Finds a region by its division code.
+/// Finds a region in force by its division code.
 ///
 /// Accepts the six-digit code, the two- or four-digit prefix of a province or
-/// city, and the twelve-digit form padded with zeros.
+/// city, and the twelve-digit form padded with zeros. Retired codes are not
+/// found here; see `successors`.
 ///
 /// ```mbt check
 /// test {
@@ -90,38 +92,38 @@ pub fn provinces() -> Array[Region] {
 
 ///|
 /// The region one level up, or `None` for a province.
+///
+/// The districts of 北京, 上海, 天津 and 重庆, and the counties that report
+/// straight to a province such as 仙桃市, have no city above them; their
+/// parent is the province.
 pub fn Region::parent(self : Region) -> Region? {
   match self.level {
     Province => None
     City => lookup(self.adcode[0:2])
-    County => lookup(self.adcode[0:4])
+    County =>
+      match lookup(self.adcode[0:4]) {
+        Some(city) => Some(city)
+        None => lookup(self.adcode[0:2])
+      }
   }
 }
 
 ///|
 /// The regions directly below this one, ordered by adcode.
 pub fn Region::children(self : Region) -> Array[Region] {
-  match self.level {
-    County => []
-    City =>
-      registry.regions.filter(r => {
-        r.level is County && r.adcode.has_prefix(self.adcode[0:4])
-      })
-    Province =>
-      registry.regions.filter(r => {
-        r.level is City && r.adcode.has_prefix(self.adcode[0:2])
-      })
+  if self.level is County {
+    return []
   }
+  registry.regions.filter(r => {
+    r.adcode.has_prefix(self.adcode[0:2]) &&
+    r.parent().map(p => p.adcode) == Some(self.adcode)
+  })
 }
 
 ///|
 /// Whether `self` is `other` or lies inside it.
 pub fn Region::belongs_to(self : Region, other : Region) -> Bool {
-  match other.level {
-    Province => self.adcode.has_prefix(other.adcode[0:2])
-    City => self.adcode.has_prefix(other.adcode[0:4])
-    County => self.adcode == other.adcode
-  }
+  self.adcode.has_prefix(significant_digits(other.adcode))
 }
 
 ///|
@@ -134,7 +136,7 @@ pub fn Region::path(self : Region) -> Array[Region] {
 }
 
 ///|
-/// The names along `path()` joined together, leaving out placeholder levels.
+/// The names along `path()` joined together.
 ///
 /// ```mbt check
 /// test {
@@ -147,9 +149,7 @@ pub fn Region::path(self : Region) -> Array[Region] {
 pub fn Region::full_name(self : Region) -> String {
   let out = StringBuilder()
   for region in self.path() {
-    if !region.is_placeholder() {
-      out.write_string(region.name)
-    }
+    out.write_string(region.name)
   }
   out.to_string()
 }

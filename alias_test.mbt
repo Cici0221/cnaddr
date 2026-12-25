@@ -178,7 +178,7 @@ test "ambiguous names list the alternatives" {
   let address = @cnaddr.parse("鼓楼区湖南路")
   assert_true(address.is_ambiguous())
   json_inspect(address.alternatives.map(r => r.full_name()), content=[
-    "福建省福州市鼓楼区", "江苏省徐州市鼓楼区", "河南省开封市鼓楼区",
+    "江苏省徐州市鼓楼区", "福建省福州市鼓楼区", "河南省开封市鼓楼区",
   ])
   assert_false(@cnaddr.parse("南京鼓楼区湖南路").is_ambiguous())
 }

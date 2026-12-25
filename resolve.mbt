@@ -23,41 +23,114 @@ fn Source::slice(self : Source, start : Int32, end : Int32) -> String {
 }
 
 ///|
+/// One thing a name may mean: a region in force, reached either by one of
+/// its own names or by a retired name.
+priv struct Candidate {
+  region : Region
+  former : FormerName?
+}
+
+///|
+/// The level the name itself had. 万县市 was a prefecture although what
+/// stands for it today, 重庆市, is a province.
+fn Candidate::named_level(self : Candidate) -> Level {
+  match self.former {
+    Some(former) => level_of_adcode(former.adcode)
+    None => self.region.level
+  }
+}
+
+///|
+/// Whether the candidate can follow `parent` in an address.
+///
+/// A name in force must lie strictly below `parent`. A retired name may
+/// instead have had a code below `parent`: "四川省开县" still finds 开县
+/// although the county has been part of 重庆 since 1997. In that case the
+/// address moves to wherever the name belongs today, as long as that is not
+/// `parent` itself or something above it.
+fn Candidate::can_follow(self : Candidate, parent : Region) -> Bool {
+  if self.region.level > parent.level && self.region.belongs_to(parent) {
+    return true
+  }
+  guard self.former is Some(former) else { return false }
+  self.named_level() > parent.level &&
+  former.adcode.has_prefix(significant_digits(parent.adcode)) &&
+  !parent.belongs_to(self.region)
+}
+
+///|
 /// The region a name denotes in the current context, with the other regions
 /// it could equally denote.
 priv struct Choice {
   region : Region
+  former : FormerName?
   alternatives : Array[Region]
 }
 
 ///|
-/// Decides what a name means, given the regions it may denote.
+/// Keeps one candidate per region: a current name over a retired one, and
+/// among retired names the one used most recently.
+fn one_per_region(candidates : Array[Candidate]) -> Array[Candidate] {
+  let kept : Array[Candidate] = []
+  for candidate in candidates {
+    match kept.search_by(k => k.region.adcode == candidate.region.adcode) {
+      None => kept.push(candidate)
+      Some(i) =>
+        match (kept[i].former, candidate.former) {
+          (Some(_), None) => kept[i] = candidate
+          (Some(old), Some(new)) if new.until > old.until => kept[i] = candidate
+          _ => ()
+        }
+    }
+  }
+  kept
+}
+
+///|
+/// Decides what a name means, given what it may denote.
 ///
 /// Below a context region the candidates are the ones strictly inside it;
 /// the caller has already dropped names that cannot be trusted here. A hinted
 /// adcode wins if it is among the candidates and settles the question, so no
-/// alternatives are reported. Otherwise the highest level wins, then the
-/// meaning that is most common in real addresses, then the smallest adcode,
-/// and every other candidate is reported as an alternative.
+/// alternatives are reported. Otherwise the name of the highest level wins,
+/// then a name in force over a retired one, then the meaning that is most common in real
+/// addresses, then the smallest adcode, and every other candidate is
+/// reported as an alternative.
 fn choose(
-  regions : Array[Region],
+  candidates : Array[Candidate],
   context : Region?,
   hint : String?,
 ) -> Choice? {
-  let candidates = match context {
-    Some(parent) =>
-      regions.filter(r => r.level > parent.level && r.belongs_to(parent))
-    None => regions
-  }
+  let possible = one_per_region(
+    match context {
+      Some(parent) => candidates.filter(c => c.can_follow(parent))
+      None => candidates
+    },
+  )
   if hint is Some(code) &&
-    candidates.search_by(r => r.adcode == code) is Some(i) {
-    return Some({ region: candidates[i], alternatives: [], })
+    possible.search_by(c => c.region.adcode == code) is Some(i) {
+    return Some({
+      region: possible[i].region,
+      former: possible[i].former,
+      alternatives: [],
+    })
   }
-  candidates.sort_by_key(r => (r.level, prior_rank(r), r.adcode))
-  match candidates {
+  possible.sort_by_key(c => {
+    (
+      c.named_level(),
+      c.former is Some(_),
+      prior_rank(c.region),
+      c.region.adcode,
+    )
+  })
+  match possible {
     [] => None
     [chosen, .. others] =>
-      Some({ region: chosen, alternatives: others.to_owned(), })
+      Some({
+        region: chosen.region,
+        former: chosen.former,
+        alternatives: others.map(c => c.region),
+      })
   }
 }
 
@@ -80,12 +153,9 @@ fn Draft::new() -> Draft {
 ///|
 /// Builds the result. `rest` is the text after the last name.
 fn Draft::finish(self : Draft, rest : String, with_detail~ : Bool) -> Address {
-  let (province, city, county) = match self.region.map(r => r.path()) {
-    Some([p, c, a, ..]) => (Some(p), Some(c), Some(a))
-    Some([p, c]) => (Some(p), Some(c), None)
-    Some([p]) => (Some(p), None, None)
-    _ => (None, None, None)
-  }
+  let path = self.region.map(r => r.path()).unwrap_or([])
+  let at = (level : Level) => path.iter().filter(r => r.level == level).head()
+  let (province, city, county) = (at(Province), at(City), at(County))
   {
     province,
     city,
@@ -197,9 +267,9 @@ fn readings_at(
   name_trie
   .matches_at(chars, start)
   .filter_map(m => {
-    let regions = m.entries.filter_map(e => {
+    let candidates = m.entries.filter_map(e => {
       if is_trusted(e.trust, chars, start, m.end, context) {
-        Some(e.region)
+        Some(Candidate::{ region: e.region, former: e.former, })
       } else {
         None
       }
@@ -208,7 +278,7 @@ fn readings_at(
       Some(code) => normalize_adcode(code)
       None => None
     }
-    choose(regions, context, hint).map(choice => { end: m.end, choice, })
+    choose(candidates, context, hint).map(choice => { end: m.end, choice, })
   })
 }
 
@@ -233,25 +303,34 @@ fn best_reading(
 }
 
 ///|
-/// Where a repeated mention of the current region or one of its ancestors
-/// ends, as in the second 江苏省 of "江苏省江苏省南京市". Such a name adds
-/// nothing but still belongs to the administrative part of the address.
-fn repeated_name_end(
+/// A name that adds nothing to the address so far: the current region or one
+/// of its ancestors again, as in the second 江苏省 of "江苏省江苏省南京市", or a
+/// retired name that stands for the current region, as 邯郸县 does after
+/// 邯郸市. Returns where it ends and, for a retired region that was divided,
+/// the regions that share its area today.
+fn repeated_name(
   source : Source,
   start : Int32,
   current : Region,
-) -> Int32? {
-  name_trie
-  .matches_at(source.chars, start)
-  .iter()
-  .filter(m => m.entries.any(e => current.belongs_to(e.region)))
-  .map(m => m.end)
-  .head()
+) -> (Int32, Array[Region])? {
+  for found in name_trie.matches_at(source.chars, start) {
+    for entry in found.entries {
+      if current.belongs_to(entry.region) {
+        let parts = if entry.region.adcode == current.adcode {
+          entry.parts
+        } else {
+          []
+        }
+        return Some((found.end, parts))
+      }
+    }
+  }
+  None
 }
 
 ///|
-/// Skips the white space and punctuation people put between the parts of an
-/// address.
+/// Skips what people put between the parts of an address without meaning
+/// anything by it: white space, punctuation and the word 市辖区.
 fn skip_separators(chars : Array[Char], start : Int32) -> Int32 {
   for i = start {
     match chars.get(i) {
@@ -268,8 +347,27 @@ fn skip_separators(chars : Array[Char], start : Int32) -> Int32 {
         | '/'
         | '·',
       ) => continue i + 1
-      _ => break i
+      _ => {
+        let after_word = skip_filler_word(chars, i)
+        if after_word == i {
+          break i
+        }
+        continue after_word
+      }
     }
+  }
+}
+
+///|
+/// Skips the bookkeeping word 市辖区, which official tables put between a
+/// city and its districts and which names no place.
+fn skip_filler_word(chars : Array[Char], start : Int32) -> Int32 {
+  if chars.get(start) is Some('市') &&
+    chars.get(start + 1) is Some('辖') &&
+    chars.get(start + 2) is Some('区') {
+    start + 3
+  } else {
+    start
   }
 }
 
@@ -285,6 +383,7 @@ fn Draft::accept(
     text: source.slice(start, reading.end),
     start: source.offsets[start],
     end: source.offsets[reading.end],
+    former: reading.choice.former,
   })
   self.region = Some(reading.choice.region)
   self.alternatives = reading.choice.alternatives
@@ -295,8 +394,9 @@ fn Draft::accept(
 const MAX_GAP : Int32 = 8
 
 ///|
-/// The nearest name within `MAX_GAP` characters after `start` that lies
-/// strictly below `current`, with the index where it starts.
+/// The nearest name within `MAX_GAP` characters after `start` that can
+/// follow `current`, with the index where it starts. The search stops at a
+/// name that belongs to a different address.
 fn reading_after_gap(
   source : Source,
   start : Int32,
@@ -307,6 +407,11 @@ fn reading_after_gap(
   for i in (start + 1)..<=last {
     if best_reading(source, i, Some(current), hints) is Some(reading) {
       return Some((i, reading))
+    }
+    // A name that stands on its own but does not fit here starts another
+    // address; nothing beyond it belongs to this one.
+    if best_reading(source, i, None, hints) is Some(_) {
+      return None
     }
   }
   None
@@ -331,7 +436,10 @@ fn Draft::read_run(
       self.accept(source, next, reading)
       continue reading.end
     }
-    if repeated_name_end(source, next, current) is Some(repeat_end) {
+    if repeated_name(source, next, current) is Some((repeat_end, parts)) {
+      if !parts.is_empty() {
+        self.alternatives = parts
+      }
       continue repeat_end
     }
     match reading_after_gap(source, end, current, hints) {
@@ -340,7 +448,7 @@ fn Draft::read_run(
         self.accept(source, at, reading)
         continue reading.end
       }
-      None => break end
+      None => break skip_filler_word(source.chars, end)
     }
   }
 }

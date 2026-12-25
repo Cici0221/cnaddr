@@ -67,7 +67,7 @@ fn Alias::new(text : StringView, trust : Trust) -> Alias {
 
 ///|
 /// Names that are shared by many unrelated places and say nothing alone.
-const GENERIC_NAMES : String = "市辖区|城区|郊区|矿区|东区|西区"
+const GENERIC_NAMES : String = "城区|郊区|矿区|东区|西区|市区|新区"
 
 ///|
 /// Short forms of cities that are also ordinary words, parts of ordinary
@@ -103,11 +103,6 @@ fn aliases_of(region : Region) -> Array[Alias] {
   let name = region.name
   if is_generic_name(name) {
     return [Alias::new(name, Context)]
-  }
-  if region.is_placeholder() {
-    // 县, 省直辖县级行政区划 and the like are bookkeeping entries. Nobody
-    // writes them, and "县" would match inside every county name.
-    return []
   }
   if region.level is County && name.length() == 2 {
     return [Alias::new(name, Boundary)]
@@ -155,6 +150,28 @@ fn aliases_of(region : Region) -> Array[Alias] {
         // County-level cities such as 昆山市 are often written without 市.
         out.push(Alias::new(bare, short_form_trust(bare)))
       }
+  }
+  out
+}
+
+///|
+/// The names a retired record can be recognized by. A former name gets the
+/// same treatment as a current one of its level, except that only
+/// prefecture-level cities also get a short form: "襄樊" for 襄樊市.
+fn aliases_of_former(former : FormerName) -> Array[Alias] {
+  let name = former.name
+  if is_generic_name(name) {
+    return [Alias::new(name, Context)]
+  }
+  let level = level_of_adcode(former.adcode)
+  if level is County && name.length() == 2 {
+    return [Alias::new(name, Boundary)]
+  }
+  let out = [Alias::new(name, Always)]
+  if level is City &&
+    name.strip_suffix("市") is Some(bare) &&
+    bare.length() >= 2 {
+    out.push(Alias::new(bare, short_form_trust(bare)))
   }
   out
 }

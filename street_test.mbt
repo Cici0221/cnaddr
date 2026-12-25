@@ -119,7 +119,7 @@ test "a name that can be cut two ways takes the cut that continues" {
   inspect(
     region_of("淮安市市辖区"),
     content=(
-      #|江苏省淮安市市辖区
+      #|江苏省淮安市
     ),
   )
 }

@@ -1,0 +1,14 @@
+import {
+  "Cici0221/cnaddr",
+  "Cici0221/cnaddr/towns",
+}
+
+// The demo page loads this package as a JavaScript module.
+
+supported_targets = "js"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "js": { "format": "esm" } },
+)

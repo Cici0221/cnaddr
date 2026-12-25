@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cnaddr · 中文地址识别</title>
+<style>
+  :root {
+    --bg: #f7f6f3; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6861;
+    --line: #e2dfd8; --accent: #b4432c; --accent-soft: #f6e4de; --mark: #fff1b8;
+    --ok: #2f6f4f; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161513; --panel: #1f1e1b; --ink: #ece9e2; --muted: #9a968c;
+      --line: #33312c; --accent: #e8836b; --accent-soft: #3a2620; --mark: #5a4a12; --ok: #7fc4a0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: .02em; }
+  h1 span { color: var(--accent); }
+  .lead { color: var(--muted); margin: 0 0 28px; }
+  h2 { font-size: 15px; margin: 40px 0 10px; color: var(--muted); font-weight: 600; }
+  textarea, input[type=text] {
+    width: 100%; padding: 14px 16px; font: inherit; color: inherit;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; resize: vertical;
+  }
+  textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+  .options { display: flex; flex-wrap: wrap; gap: 18px; margin: 12px 2px; color: var(--muted); font-size: 14px; }
+  .options label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .chips button {
+    font: inherit; font-size: 13px; padding: 4px 11px; cursor: pointer; color: var(--muted);
+    background: transparent; border: 1px solid var(--line); border-radius: 999px;
+  }
+  .chips button:hover { color: var(--accent); border-color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-top: 14px; }
+  .path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 19px; font-weight: 600; }
+  .path .sep { color: var(--line); font-weight: 400; }
+  .path small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); letter-spacing: .08em; }
+  dl { display: grid; grid-template-columns: 6.5em 1fr; gap: 6px 12px; margin: 14px 0 0; font-size: 15px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  code, .mono { font-family: var(--mono); font-size: .93em; }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+  .note { margin-top: 12px; padding: 9px 12px; border-radius: 8px; font-size: 14px; background: var(--accent-soft); }
+  .empty { color: var(--muted); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>cn<span>addr</span></h1>
+  <p class="lead">从一段中文里认出省、市、区县和乡镇，给出行政区划代码。全部在你的浏览器里运行，不上传任何内容。</p>
+
+  <textarea id="text" rows="3" spellcheck="false" aria-label="地址或一段文字">重庆市开县人民路1号</textarea>
+  <div class="options">
+    <label><input type="checkbox" id="towns" checked> 识别乡镇街道</label>
+    <label><input type="checkbox" id="every"> 找出文中所有地址</label>
+  </div>
+  <div class="chips" id="examples"></div>
+
+  <div id="results" aria-live="polite"></div>
+
+  <h2>旧代码查询</h2>
+  <p class="lead" style="margin-bottom:10px">身份证号前六位是办证当年的区划代码，很多已经撤销。输入六位代码，看它今天归哪里。</p>
+  <input type="text" id="code" inputmode="numeric" maxlength="6" value="310108" aria-label="六位区划代码">
+  <div id="code-result"></div>
+
+  <footer>
+    <a href="https://github.com/Cici0221/cnaddr">cnaddr</a> 是用 MoonBit 写的开源库，编译成 JavaScript 后在本页运行。
+    区划数据为 2025 年国家代码表，旧地名记录自 1981 年起。识别靠规则，会有认错和认不出的情况。
+  </footer>
+</main>
+
+<script type="module">
+import { parse, successors } from "./cnaddr.js";
+
+const examples = [
+  ["旧地名", "重庆市开县人民路1号", false],
+  ["省略省市", "徐汇区虹漕路461号58号楼5楼", false],
+  ["简称", "我家的地址是江苏淮安清江浦区人民路111号", false],
+  ["重名的区", "朝阳区建国路89号", false],
+  ["路名不是城市", "静安寺南京西路1717号", false],
+  ["乡镇定区县", "桥西区明德南街街道人民路1号", false],
+  ["跨省的旧地址", "四川省万县市开县汉丰镇", false],
+  ["多个地址", "从杭州市西湖区转塘街道寄到成都市武侯区桂溪街道，再转上海闸北区", true],
+];
+
+const $ = (id) => document.getElementById(id);
+const levels = [["province", "省"], ["city", "市"], ["county", "区县"], ["town", "乡镇"]];
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  for (const child of children) node.append(child);
+  return node;
+}
+
+// Positions are UTF-16 offsets, which is how JavaScript indexes strings.
+function highlighted(text, mentions) {
+  const out = el("span");
+  let at = 0;
+  for (const mention of mentions) {
+    out.append(text.slice(at, mention.start), el("mark", {}, text.slice(mention.start, mention.end)));
+    at = mention.end;
+  }
+  out.append(text.slice(at));
+  return out;
+}
+
+function card(text, address) {
+  if (!address.region) {
+    return el("div", { class: "card empty" }, "没有认出地名。");
+  }
+  const path = el("div", { class: "path" });
+  for (const [key, label] of levels) {
+    if (!address[key]) continue;
+    if (path.children.length) path.append(el("span", { class: "sep" }, "›"));
+    path.append(el("span", {}, el("small", {}, label), address[key].name));
+  }
+  const facts = el("dl", {},
+    el("dt", {}, "区划代码"), el("dd", {}, el("code", {}, address.region.adcode)),
+    el("dt", {}, "原文"), el("dd", {}, highlighted(text, address.mentions)));
+  if (address.detail) {
+    facts.append(el("dt", {}, "详细地址"), el("dd", {}, address.detail));
+  }
+  const box = el("div", { class: "card" }, path, facts);
+  for (const mention of address.mentions) {
+    if (!mention.former) continue;
+    const former = mention.former;
+    box.append(el("div", { class: "note" },
+      `"${former.name}"是 ${former.from}–${former.until} 年的名称（代码 ${former.adcode}），按今天的区划给出结果。`));
+  }
+  if (address.alternatives.length) {
+    const names = address.alternatives.map((r) => r.full_name).join("、");
+    box.append(el("div", { class: "note" }, `这个名称也可能指：${names}。`));
+  }
+  return box;
+}
+
+function run() {
+  const text = $("text").value;
+  const results = $("results");
+  results.replaceChildren();
+  if (!text.trim()) return;
+  const found = JSON.parse(parse(text, $("towns").checked, $("every").checked));
+  if (!found.length) {
+    results.append(el("div", { class: "card empty" }, "没有认出地名。"));
+    return;
+  }
+  for (const address of found) results.append(card(text, address));
+}
+
+function lookupCode() {
+  const code = $("code").value.trim();
+  const target = $("code-result");
+  target.replaceChildren();
+  if (!/^\d{6}$/.test(code)) return;
+  const regions = JSON.parse(successors(code));
+  if (!regions.length) {
+    target.append(el("div", { class: "card empty" }, "没有这个代码的记录。"));
+    return;
+  }
+  const still = regions.length === 1 && regions[0].adcode === code;
+  const list = regions.map((r) => `${r.full_name}（${r.adcode}）`).join("、");
+  target.append(el("div", { class: "card" },
+    still ? `现行代码：${list}` : `已撤销。今天对应：${list}`));
+}
+
+for (const [label, text, every] of examples) {
+  const button = el("button", { type: "button", title: text }, label);
+  button.addEventListener("click", () => {
+    $("text").value = text;
+    $("every").checked = every;
+    run();
+  });
+  $("examples").append(button);
+}
+for (const id of ["text", "towns", "every"]) $(id).addEventListener("input", run);
+$("code").addEventListener("input", lookupCode);
+run();
+lookupCode();
+</script>
+</body>
+</html>

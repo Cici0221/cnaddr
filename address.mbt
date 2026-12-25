@@ -20,6 +20,8 @@ pub struct Address {
   province : Region?
   city : Region?
   county : Region?
+  /// Only set when the gazetteer in use knows places below counties.
+  town : Region?
   /// For `parse`: the text after the first recognized name, without the
   /// names themselves. When nothing is recognized, the whole input.
   /// Always empty for `extract`.
@@ -35,7 +37,8 @@ pub struct Address {
 /// The most specific region that was recognized.
 pub fn Address::region(self : Address) -> Region? {
   match self {
-    { county: Some(r), .. }
+    { town: Some(r), .. }
+    | { county: Some(r), .. }
     | { city: Some(r), .. }
     | { province: Some(r), .. } => Some(r)
     _ => None

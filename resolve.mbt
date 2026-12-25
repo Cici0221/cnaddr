@@ -1,20 +1,37 @@
 ///|
-/// The input as characters, with the UTF-16 offset of each character so that
-/// reported positions can be used to slice the original string.
+/// One scan: the input as characters, with the UTF-16 offset of each
+/// character so that reported positions can be used to slice the original
+/// string, together with the caller's hints and gazetteer.
 priv struct Source {
   chars : Array[Char]
   offsets : Array[Int32]
+  hints : Map[String, String]
+  gazetteer : Gazetteer
 }
 
 ///|
-fn Source::new(text : StringView) -> Source {
+fn Source::new(
+  text : StringView,
+  hints : Map[String, String],
+  gazetteer : Gazetteer,
+) -> Source {
   let chars : Array[Char] = []
   let offsets : Array[Int32] = [0]
   for c in text {
     chars.push(c)
     offsets.push(offsets[offsets.length() - 1] + c.utf16_len())
   }
-  { chars, offsets, }
+  { chars, offsets, hints, gazetteer, }
+}
+
+///|
+/// Whether nothing more specific than `region` can follow in this scan.
+fn Source::is_deepest(self : Source, region : Region) -> Bool {
+  match region.level {
+    Town => true
+    County => !self.gazetteer.has_places
+    Province | City => false
+  }
 }
 
 ///|
@@ -87,6 +104,27 @@ fn one_per_region(candidates : Array[Candidate]) -> Array[Candidate] {
 }
 
 ///|
+/// Drops town-level candidates that the context cannot tell apart.
+///
+/// Thousands of towns share names such as 城关镇. Directly below its county
+/// a town name is unique, so it is kept. Below a city or province it is kept
+/// only when a single town there has the name.
+fn unambiguous_places(
+  candidates : Array[Candidate],
+  context : Region?,
+) -> Array[Candidate] {
+  let is_direct = (c : Candidate) => {
+    c.region.parent().map(p => p.adcode) == context.map(p => p.adcode)
+  }
+  let towns = candidates.filter(c => c.region.level is Town)
+  if towns.length() <= 1 || towns.all(is_direct) {
+    candidates
+  } else {
+    candidates.filter(c => !(c.region.level is Town))
+  }
+}
+
+///|
 /// Decides what a name means, given what it may denote.
 ///
 /// Below a context region the candidates are the ones strictly inside it;
@@ -107,6 +145,7 @@ fn choose(
       None => candidates
     },
   )
+  let possible = unambiguous_places(possible, context)
   if hint is Some(code) &&
     possible.search_by(c => c.region.adcode == code) is Some(i) {
     return Some({
@@ -155,11 +194,11 @@ fn Draft::new() -> Draft {
 fn Draft::finish(self : Draft, rest : String, with_detail~ : Bool) -> Address {
   let path = self.region.map(r => r.path()).unwrap_or([])
   let at = (level : Level) => path.iter().filter(r => r.level == level).head()
-  let (province, city, county) = (at(Province), at(City), at(County))
   {
-    province,
-    city,
-    county,
+    province: at(Province),
+    city: at(City),
+    county: at(County),
+    town: at(Town),
     detail: if with_detail {
       "\{self.skipped}\{rest}"
     } else {
@@ -261,10 +300,9 @@ fn readings_at(
   source : Source,
   start : Int32,
   context : Region?,
-  hints : Map[String, String],
 ) -> Array[Reading] {
   let chars = source.chars
-  name_trie
+  source.gazetteer
   .matches_at(chars, start)
   .filter_map(m => {
     let candidates = m.entries.filter_map(e => {
@@ -274,7 +312,7 @@ fn readings_at(
         None
       }
     })
-    let hint = match hints.get(source.slice(start, m.end)) {
+    let hint = match source.hints.get(source.slice(start, m.end)) {
       Some(code) => normalize_adcode(code)
       None => None
     }
@@ -285,16 +323,11 @@ fn readings_at(
 ///|
 /// Picks one reading. When the text can be cut two ways, as in "青岛市南区"
 /// (青岛市 + 南区, or 青岛 + 市南区), the cut whose next name fits is preferred.
-fn best_reading(
-  source : Source,
-  start : Int32,
-  context : Region?,
-  hints : Map[String, String],
-) -> Reading? {
-  let readings = readings_at(source, start, context, hints)
+fn best_reading(source : Source, start : Int32, context : Region?) -> Reading? {
+  let readings = readings_at(source, start, context)
   let continues = (r : Reading) => {
-    !(r.choice.region.level is County) &&
-    !readings_at(source, r.end, Some(r.choice.region), hints).is_empty()
+    !source.is_deepest(r.choice.region) &&
+    !readings_at(source, r.end, Some(r.choice.region)).is_empty()
   }
   match readings.search_by(continues) {
     Some(i) => Some(readings[i])
@@ -401,16 +434,17 @@ fn reading_after_gap(
   source : Source,
   start : Int32,
   current : Region,
-  hints : Map[String, String],
 ) -> (Int32, Reading)? {
   let last = (start + MAX_GAP).min(source.chars.length() - 1)
   for i in (start + 1)..<=last {
-    if best_reading(source, i, Some(current), hints) is Some(reading) {
+    if best_reading(source, i, Some(current)) is Some(reading) {
       return Some((i, reading))
     }
-    // A name that stands on its own but does not fit here starts another
-    // address; nothing beyond it belongs to this one.
-    if best_reading(source, i, None, hints) is Some(_) {
+    // A name that stands on its own and means some other place starts
+    // another address; nothing beyond it belongs to this one. A name for
+    // the current region or one above it, as in "鼓楼区（原下关区）", does not.
+    if best_reading(source, i, None) is Some(other) &&
+      !current.belongs_to(other.choice.region) {
       return None
     }
   }
@@ -421,18 +455,13 @@ fn reading_after_gap(
 /// Reads the names that continue the draft from `start`: names strictly
 /// below the current region, repeats of it, separators, and names that
 /// follow after a short gap. Returns the index just past the last of them.
-fn Draft::read_run(
-  self : Draft,
-  source : Source,
-  start : Int32,
-  hints : Map[String, String],
-) -> Int32 {
+fn Draft::read_run(self : Draft, source : Source, start : Int32) -> Int32 {
   for end = start {
-    guard self.region is Some(current) && !(current.level is County) else {
+    guard self.region is Some(current) && !source.is_deepest(current) else {
       break end
     }
     let next = skip_separators(source.chars, end)
-    if best_reading(source, next, Some(current), hints) is Some(reading) {
+    if best_reading(source, next, Some(current)) is Some(reading) {
       self.accept(source, next, reading)
       continue reading.end
     }
@@ -442,7 +471,7 @@ fn Draft::read_run(
       }
       continue repeat_end
     }
-    match reading_after_gap(source, end, current, hints) {
+    match reading_after_gap(source, end, current) {
       Some((at, reading)) => {
         self.skipped.write_string(source.slice(end, at))
         self.accept(source, at, reading)
@@ -456,18 +485,12 @@ fn Draft::read_run(
 ///|
 /// The first address in `source` at or after `from`, and the index just past
 /// its last name.
-fn next_address(
-  source : Source,
-  from : Int32,
-  hints : Map[String, String],
-) -> (Draft, Int32)? {
+fn next_address(source : Source, from : Int32) -> (Draft, Int32)? {
   for i in from..<source.chars.length() {
-    guard best_reading(source, i, None, hints) is Some(reading) else {
-      continue
-    }
+    guard best_reading(source, i, None) is Some(reading) else { continue }
     let draft = Draft::new()
     draft.accept(source, i, reading)
-    return Some((draft, draft.read_run(source, reading.end, hints)))
+    return Some((draft, draft.read_run(source, reading.end)))
   }
   None
 }
@@ -489,6 +512,10 @@ fn next_address(
 /// regions share. A hint is used whenever its adcode is possible where the
 /// name stands; hints with malformed or impossible codes are ignored.
 ///
+/// `gazetteer` decides which names are known. The standard one stops at
+/// counties; one with more places, such as the towns of the `towns`
+/// package, also fills `town`.
+///
 /// ```mbt check
 /// test {
 ///   let address = @cnaddr.parse(
@@ -505,9 +532,10 @@ fn next_address(
 pub fn parse(
   text : StringView,
   hints~ : Map[String, String] = Map([]),
+  gazetteer~ : Gazetteer = Gazetteer::standard(),
 ) -> Address {
-  let source = Source::new(text)
-  match next_address(source, 0, hints) {
+  let source = Source::new(text, hints, gazetteer)
+  match next_address(source, 0) {
     Some((draft, end)) =>
       draft.finish(source.slice(end, source.chars.length()), with_detail=true)
     None => Draft::new().finish(text.to_owned(), with_detail=true)
@@ -534,11 +562,12 @@ pub fn parse(
 pub fn extract(
   text : StringView,
   hints~ : Map[String, String] = Map([]),
+  gazetteer~ : Gazetteer = Gazetteer::standard(),
 ) -> Array[Address] {
-  let source = Source::new(text)
+  let source = Source::new(text, hints, gazetteer)
   let results : Array[Address] = []
   for from = 0 {
-    match next_address(source, from, hints) {
+    match next_address(source, from) {
       Some((draft, end)) => {
         results.push(draft.finish("", with_detail=false))
         continue end

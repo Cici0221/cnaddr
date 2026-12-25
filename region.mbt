@@ -8,14 +8,18 @@ pub(all) enum Level {
   City
   /// 区、县、县级市、旗
   County
+  /// 乡、镇、街道 and other places below a county. The standard gazetteer
+  /// has none; they come from a `Gazetteer` with added places.
+  Town
 }
 
 ///|
-/// One province-, city- or county-level administrative division of China
-/// that is in force today.
+/// One administrative division of China that is in force today: a province,
+/// city or county, or a place below a county added to a `Gazetteer`.
 #derive(Debug, Eq, ToJson)
 pub struct Region {
-  /// Six-digit division code (GB/T 2260), e.g. `"320106"`.
+  /// Six-digit division code (GB/T 2260), e.g. `"320106"`. A town has the
+  /// nine-digit statistical code, whose first six digits are its county.
   adcode : String
   /// Official full name, e.g. `"鼓楼区"`.
   name : String
@@ -41,10 +45,12 @@ pub struct FormerName {
 }
 
 ///|
-/// Level implied by a six-digit code: `xx0000` is a province, `xxxx00` a city,
-/// anything else a county.
+/// Level implied by a code: nine digits is a town; of the six-digit codes
+/// `xx0000` is a province, `xxxx00` a city, and anything else a county.
 fn level_of_adcode(adcode : StringView) -> Level {
-  if adcode.has_suffix("0000") {
+  if adcode.length() > 6 {
+    Town
+  } else if adcode.has_suffix("0000") {
     Province
   } else if adcode.has_suffix("00") {
     City
@@ -55,11 +61,11 @@ fn level_of_adcode(adcode : StringView) -> Level {
 
 ///|
 /// The leading digits of a code that identify the region itself: "32" for
-/// 320000, "3201" for 320100, all six for a county.
+/// 320000, "3201" for 320100, all digits for a county or town.
 fn significant_digits(adcode : String) -> StringView {
   match level_of_adcode(adcode) {
     Province => adcode[0:2]
     City => adcode[0:4]
-    County => adcode[:]
+    County | Town => adcode[:]
   }
 }

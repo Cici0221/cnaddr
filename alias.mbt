@@ -150,6 +150,8 @@ fn aliases_of(region : Region) -> Array[Alias] {
         // County-level cities such as 昆山市 are often written without 市.
         out.push(Alias::new(bare, short_form_trust(bare)))
       }
+    // Places below a county are added with their own names only.
+    Town => ()
   }
   out
 }

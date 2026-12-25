@@ -105,13 +105,18 @@ pub fn Region::parent(self : Region) -> Region? {
         Some(city) => Some(city)
         None => lookup(self.adcode[0:2])
       }
+    // The first six digits of a town code are its county, or its city for
+    // the few cities that have no districts, such as 东莞市.
+    Town => lookup(self.adcode[0:6])
   }
 }
 
 ///|
-/// The regions directly below this one, ordered by adcode.
+/// The provinces, cities and counties directly below this one, ordered by
+/// adcode. Places below a county belong to a `Gazetteer`; see
+/// `Gazetteer::places_in`.
 pub fn Region::children(self : Region) -> Array[Region] {
-  if self.level is County {
+  if self.level is (County | Town) {
     return []
   }
   registry.regions.filter(r => {

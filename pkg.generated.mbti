@@ -7,11 +7,11 @@ import {
 }
 
 // Values
-pub fn extract(StringView, hints? : Map[String, String]) -> Array[Address]
+pub fn extract(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Array[Address]
 
 pub fn lookup(StringView) -> Region?
 
-pub fn parse(StringView, hints? : Map[String, String]) -> Address
+pub fn parse(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Address
 
 pub fn provinces() -> Array[Region]
 
@@ -22,6 +22,12 @@ pub fn search(StringView) -> Array[Region]
 pub fn successors(StringView) -> Array[Region]
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror PlaceError {
+  MalformedCode(adcode~ : String)
+  UnknownParent(adcode~ : String)
+  EmptyName(adcode~ : String)
+}
 
 // Types and methods
 #derive(Eq, @debug.Debug, @json.ToJson)
@@ -29,6 +35,7 @@ pub struct Address {
   province : Region?
   city : Region?
   county : Region?
+  town : Region?
   detail : String
   mentions : Array[Mention]
   alternatives : Array[Region]
@@ -48,11 +55,18 @@ pub struct FormerName {
   until : Int32
 }
 
+type Gazetteer
+pub fn Gazetteer::lookup(Self, StringView) -> Region?
+pub fn Gazetteer::places_in(Self, Region) -> Array[Region]
+pub fn Gazetteer::standard() -> Self
+pub fn Gazetteer::with_places(Self, Array[Place]) -> Self raise PlaceError
+
 #derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)
 pub(all) enum Level {
   Province
   City
   County
+  Town
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)
@@ -62,6 +76,11 @@ pub struct Mention {
   start : Int32
   end : Int32
   former : FormerName?
+}
+
+pub(all) struct Place {
+  adcode : String
+  name : String
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)

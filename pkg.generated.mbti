@@ -15,6 +15,8 @@ pub fn lookup(StringView) -> Region?
 
 pub fn parse(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Address
 
+pub fn parse_contact(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Contact
+
 pub fn provinces() -> Array[Region]
 
 pub fn resolve_code(StringView) -> Region?
@@ -48,6 +50,15 @@ pub fn Address::is_ambiguous(Self) -> Bool
 pub fn Address::is_empty(Self) -> Bool
 pub fn Address::region(Self) -> Region?
 pub fn Address::uses_former_name(Self) -> Bool
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Contact {
+  name : String?
+  phones : Array[String]
+  postcode : String?
+  address : Address
+}
+pub fn Contact::phone(Self) -> String?
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub struct FormerName {

@@ -11,6 +11,7 @@
 
 - 区划数据是 2025 年的国家代码表，共 3212 个省、市、区县；另有一个可选的子包，带 38,785 个乡镇街道。
 - 认得 1981 年以来撤销和改名的 3539 条旧地名、旧代码记录："重庆市开县""上海闸北区""湖北襄樊"会对应到今天的开州区、静安区、襄阳市。
+- 能把粘贴进来的一整段收货信息拆成姓名、电话、邮编和地址。
 - 功能上对标 Python 的 [cpca](https://github.com/DQinYuan/chinese_province_city_area_mapper)，并在它经常出错的几个地方重新做了设计，见[与 cpca 的差异](#与-cpca-的差异)。
 
 **在线试用：<https://cici0221.github.io/cnaddr/>**（在浏览器里运行，不上传内容）
@@ -191,6 +192,44 @@ test "adding your own places" {
 }
 ```
 
+### 拆分收货信息
+
+`parse_contact` 处理的是用户粘贴进来的一整段收货信息：姓名、电话、邮编、地址的先后顺序不限，可以带"收货人""电话""地址"这样的标签，也可以不带。
+
+```mbt check
+///|
+test "split pasted delivery details" {
+  let contact = @cnaddr.parse_contact(
+    "张三 138-0013-8000 浙江省杭州市西湖区文三路1号 310012",
+  )
+  debug_inspect(contact.name, content="Some(\"张三\")")
+  json_inspect(contact.phones, content=["13800138000"])
+  debug_inspect(contact.postcode, content="Some(\"310012\")")
+  inspect(
+    contact.address.format(),
+    content="浙江省杭州市西湖区文三路1号",
+  )
+  // 带标签、分行写的也一样。
+  let labelled = @cnaddr.parse_contact(
+    "收货人：李雷\n手机号码：+86 139 1234 5678\n所在地区：广东省深圳市南山区\n详细地址：科技园南区1栋",
+  )
+  debug_inspect(labelled.name, content="Some(\"李雷\")")
+  debug_inspect(labelled.phone(), content="Some(\"13912345678\")")
+  inspect(
+    labelled.address.format(),
+    content="广东省深圳市南山区科技园南区1栋",
+  )
+}
+```
+
+几条判断规则：
+
+- **电话**：手机号是 13 到 19 开头的 11 位数字，可以带 +86、空格或连字符；座机要有区号，统一写成 `0571-88888888`；也认 400、800 号码和"转 1234"这样的分机。夹在更长数字串里的（身份证号、订单号）不算；"文三路86"里的 86 也不会被当成国家代码。
+- **姓名**：有"收货人""姓名"等标签时，标签后面那一段就是姓名（写成地址的除外）。没有标签时，只有位于开头、结尾或紧挨着电话，以常见姓氏开头、长度像人名、且不以"路""号""广场"的"场"这类字结尾的一段才算；"易碎""包邮"这类备注不算；拿不准就留在地址里。
+- **姓名和地名撞车**：`安阳 13800138000 北京市朝阳区…` 里的"安阳"是姓名，因为朝阳区不在安阳市；`江苏 南京市江宁区…` 里的"江苏"是地址的一部分。
+- **邮编**：单独成段的六位数字，或"邮编"标签后面的六位数字。
+- **地址原样保留**：全角字符、圆括号、`#`、"-1 楼"的负号都不改动，只去掉各段之间的分隔符（空格、逗号、分号、换行、方括号）。"文三路 400-1234567 号"这种后面跟着"号""室""楼"的数字是门牌，不当电话。
+
 ### 查区划代码
 
 ```mbt check
@@ -219,6 +258,9 @@ $ moon run cmd/main -- "广东省深圳市南山区科技园" "鼓楼区湖南�
 $ moon run cmd/main -- --extract "你家在吉林省朝阳区，而我家在北京市朝阳区"
 $ moon run cmd/main -- --json "南京鼓楼区湖南路"
 $ moon run cmd/main -- --file addresses.txt
+
+$ moon run cmd/main -- --contact "张三 13800138000 浙江省杭州市西湖区文三路1号"
+张三	13800138000	-	浙江省	杭州市	西湖区	330106	文三路1号
 ```
 
 ## API 一览
@@ -227,6 +269,7 @@ $ moon run cmd/main -- --file addresses.txt
 |---|---|
 | `parse(text, hints?)` | 解析一条地址，返回 `Address` |
 | `extract(text, hints?)` | 找出文本里的所有地址，返回 `Array[Address]` |
+| `parse_contact(text, hints?)` | 把收货信息拆成姓名、电话、邮编和地址，返回 `Contact` |
 | `lookup(adcode)` | 按 2、4、6 或 12 位代码查现行的 `Region` |
 | `search(name)` | 一个名称、简称或旧名可能指的所有现行 `Region` |
 | `successors(adcode)` | 一个代码（含已撤销的）今天对应的区划，被拆分时有多个 |
@@ -239,6 +282,8 @@ $ moon run cmd/main -- --file addresses.txt
 | `Address::region / adcode / format / is_empty / is_ambiguous / uses_former_name` | 结果的常用读法 |
 
 `Address` 的字段：`province`、`city`、`county`、`town`（只在用了带乡镇的识别器时有值）、`detail`、`mentions`（每个被识别的名称、位置，以及用到的旧名）、`alternatives`。直辖市的区和省直辖的县级市没有"市"这一级，`city` 为空。
+
+`Contact` 的字段：`name`、`phones`（按出现顺序的全部号码）、`postcode`、`address`；`Contact::phone()` 给出首选号码，优先手机号。
 
 ## 准确性
 
@@ -318,6 +363,7 @@ the reference is more specific: 27
 - 经纬度沿用 cpca 的旧表，只有代码和名称都没变的 3069 个区划有，2025 年新设的没有。
 - 路名、普通词和地名的区分靠规则和人工名单，会有漏判和误判。
 - 重名区的默认值来自一批较早的企业地址，偏向商业活动多的城市，也反映不了之后新设的区。
+- `parse_contact` 靠规则判断，已知认不好的情况：没有任何间隔、紧贴在地址后面的姓名（"…文三路1号张三"）；没有标签时不在常见姓氏表里的姓名和昵称；一段文字里只取一个姓名；带间隔号的姓名（"买买提·艾力"）没有标签时只在最前面才认；"电话1""Tel"这类标签写法不认；以"地址""邮编"开头的楼名会被当成标签；备注词的名单是人工列的，不在名单里的短词可能被当成姓名。地址里各识别出的名称的位置，是相对于拼接后的地址文字，不是相对于原文。
 - `extract` 不给出详细地址，`detail` 恒为空。
 - 写错或不可能成立的 `hints` 会被忽略，不报错。
 - 位置以 UTF-16 码元为单位，可以直接用来切原字符串。

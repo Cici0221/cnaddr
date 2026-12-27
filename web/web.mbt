@@ -64,6 +64,35 @@ pub fn parse(text : String, with_towns : Bool, every : Bool) -> String {
 }
 
 ///|
+/// Splits delivery details into name, phone numbers, postcode and address,
+/// and returns them as JSON text for the demo page. The positions in the
+/// address's mentions refer to the address part, not to `text`.
+#export_name("parse_contact")
+pub fn parse_contact(text : String, with_towns : Bool) -> String {
+  let gazetteer = if with_towns {
+    @towns.gazetteer()
+  } else {
+    @cnaddr.Gazetteer::standard()
+  }
+  let contact = @cnaddr.parse_contact(text, gazetteer~)
+  let name : Json = match contact.name {
+    Some(name) => ToJson::to_json(name)
+    None => Json::null()
+  }
+  let postcode : Json = match contact.postcode {
+    Some(postcode) => ToJson::to_json(postcode)
+    None => Json::null()
+  }
+  let result : Json = {
+    "name": name,
+    "phones": ToJson::to_json(contact.phones),
+    "postcode": postcode,
+    "address": address_json(contact.address),
+  }
+  result.stringify()
+}
+
+///|
 /// What a division code stands for today, as JSON text: an array of the
 /// regions in force that cover it, empty for an unknown code.
 #export_name("successors")

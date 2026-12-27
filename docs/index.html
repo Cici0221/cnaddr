@@ -57,12 +57,13 @@
 <body>
 <main>
   <h1>cn<span>addr</span></h1>
-  <p class="lead">从一段中文里认出省、市、区县和乡镇，给出行政区划代码。全部在你的浏览器里运行，不上传任何内容。</p>
+  <p class="lead">从一段中文里认出省、市、区县和乡镇，给出行政区划代码；也能把粘贴的收货信息拆成姓名、电话和地址。全部在你的浏览器里运行，不上传任何内容。</p>
 
   <textarea id="text" rows="3" spellcheck="false" aria-label="地址或一段文字">重庆市开县人民路1号</textarea>
   <div class="options">
     <label><input type="checkbox" id="towns" checked> 识别乡镇街道</label>
     <label><input type="checkbox" id="every"> 找出文中所有地址</label>
+    <label><input type="checkbox" id="contact"> 拆出姓名和电话</label>
   </div>
   <div class="chips" id="examples"></div>
 
@@ -80,17 +81,19 @@
 </main>
 
 <script type="module">
-import { parse, successors } from "./cnaddr.js";
+import { parse, parse_contact, successors } from "./cnaddr.js";
 
 const examples = [
-  ["旧地名", "重庆市开县人民路1号", false],
-  ["省略省市", "徐汇区虹漕路461号58号楼5楼", false],
-  ["简称", "我家的地址是江苏淮安清江浦区人民路111号", false],
-  ["重名的区", "朝阳区建国路89号", false],
-  ["路名不是城市", "静安寺南京西路1717号", false],
-  ["乡镇定区县", "桥西区明德南街街道人民路1号", false],
-  ["跨省的旧地址", "四川省万县市开县汉丰镇", false],
-  ["多个地址", "从杭州市西湖区转塘街道寄到成都市武侯区桂溪街道，再转上海闸北区", true],
+  ["旧地名", "重庆市开县人民路1号", ""],
+  ["省略省市", "徐汇区虹漕路461号58号楼5楼", ""],
+  ["简称", "我家的地址是江苏淮安清江浦区人民路111号", ""],
+  ["重名的区", "朝阳区建国路89号", ""],
+  ["路名不是城市", "静安寺南京西路1717号", ""],
+  ["乡镇定区县", "桥西区明德南街街道人民路1号", ""],
+  ["跨省的旧地址", "四川省万县市开县汉丰镇", ""],
+  ["多个地址", "从杭州市西湖区转塘街道寄到成都市武侯区桂溪街道，再转上海闸北区", "every"],
+  ["收货信息", "张三 138-0013-8000 浙江省杭州市西湖区文三路1号 310012", "contact"],
+  ["带标签的收货信息", "收货人：李雷\n手机号码：13912345678\n所在地区：广东省深圳市南山区\n详细地址：科技园南区1栋", "contact"],
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -115,9 +118,19 @@ function highlighted(text, mentions) {
   return out;
 }
 
-function card(text, address) {
+// `text` is the text the mentions point into; null when it is not known.
+function card(text, address, contact = null) {
+  const people = el("dl", {});
+  if (contact) {
+    if (contact.name) people.append(el("dt", {}, "姓名"), el("dd", {}, contact.name));
+    if (contact.phones.length) people.append(el("dt", {}, "电话"), el("dd", {}, contact.phones.join("、")));
+    if (contact.postcode) people.append(el("dt", {}, "邮编"), el("dd", {}, contact.postcode));
+  }
   if (!address.region) {
-    return el("div", { class: "card empty" }, "没有认出地名。");
+    const empty = el("div", { class: "card empty" });
+    if (people.children.length) empty.append(people);
+    empty.append("没有认出地名。");
+    return empty;
   }
   const path = el("div", { class: "path" });
   for (const [key, label] of levels) {
@@ -125,9 +138,11 @@ function card(text, address) {
     if (path.children.length) path.append(el("span", { class: "sep" }, "›"));
     path.append(el("span", {}, el("small", {}, label), address[key].name));
   }
-  const facts = el("dl", {},
-    el("dt", {}, "区划代码"), el("dd", {}, el("code", {}, address.region.adcode)),
-    el("dt", {}, "原文"), el("dd", {}, highlighted(text, address.mentions)));
+  const facts = people;
+  facts.append(el("dt", {}, "区划代码"), el("dd", {}, el("code", {}, address.region.adcode)));
+  if (text !== null) {
+    facts.append(el("dt", {}, "原文"), el("dd", {}, highlighted(text, address.mentions)));
+  }
   if (address.detail) {
     facts.append(el("dt", {}, "详细地址"), el("dd", {}, address.detail));
   }
@@ -150,6 +165,11 @@ function run() {
   const results = $("results");
   results.replaceChildren();
   if (!text.trim()) return;
+  if ($("contact").checked) {
+    const contact = JSON.parse(parse_contact(text, $("towns").checked));
+    results.append(card(null, contact.address, contact));
+    return;
+  }
   const found = JSON.parse(parse(text, $("towns").checked, $("every").checked));
   if (!found.length) {
     results.append(el("div", { class: "card empty" }, "没有认出地名。"));
@@ -174,16 +194,20 @@ function lookupCode() {
     still ? `现行代码：${list}` : `已撤销。今天对应：${list}`));
 }
 
-for (const [label, text, every] of examples) {
+for (const [label, text, mode] of examples) {
   const button = el("button", { type: "button", title: text }, label);
   button.addEventListener("click", () => {
     $("text").value = text;
-    $("every").checked = every;
+    $("every").checked = mode === "every";
+    $("contact").checked = mode === "contact";
     run();
   });
   $("examples").append(button);
 }
-for (const id of ["text", "towns", "every"]) $(id).addEventListener("input", run);
+// The two modes exclude each other.
+$("every").addEventListener("input", () => { if ($("every").checked) $("contact").checked = false; });
+$("contact").addEventListener("input", () => { if ($("contact").checked) $("every").checked = false; });
+for (const id of ["text", "towns", "every", "contact"]) $(id).addEventListener("input", run);
 $("code").addEventListener("input", lookupCode);
 run();
 lookupCode();

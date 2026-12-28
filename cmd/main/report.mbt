@@ -19,6 +19,9 @@ fn render_report(batch : @cnaddr.Batch) -> String {
   lines.push("需要留意的:")
   let issues = @cnaddr.Issue::all()
   for issue in issues {
+    if issue.is_about_contact() && !batch.contacts {
+      continue
+    }
     let count = batch.count(issue)
     lines.push("  \{issue.label()}\t\{count}\t\{percent(count, total)}")
   }

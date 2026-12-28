@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cnaddr · 中文地址识别</title>
+<title>cnaddr · 发货前检查收货地址</title>
 <style>
   :root {
     --bg: #f7f6f3; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6861;
@@ -81,6 +81,20 @@
   .rows th { color: var(--muted); font-weight: 400; border-top: 0; }
   .rows td:first-child { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .group + .group { margin-top: 12px; padding-top: 4px; border-top: 2px solid var(--line); }
+  .progress { height: 8px; border-radius: 4px; background: var(--line); margin-top: 10px; overflow: hidden; }
+  .progress div { height: 100%; background: var(--ok); }
+  .done { color: var(--ok); }
+  .item { border-top: 1px solid var(--line); padding: 10px 0 8px; }
+  .item .said { overflow-wrap: anywhere; }
+  .item .said small { color: var(--muted); margin-right: 8px; font-variant-numeric: tabular-nums; }
+  .item .read { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .item .actions { margin-top: 6px; gap: 8px; }
+  .item .actions button, .bulk button { font-size: 13px; padding: 4px 10px; }
+  .item .actions button.quiet, .bulk button { color: var(--muted); }
+  .item input[type=text] { padding: 8px 10px; margin-top: 6px; }
+  .bulk { margin: 8px 0 4px; }
+  details { margin-top: 40px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 15px; font-weight: 600; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-top: 14px; }
   .path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 19px; font-weight: 600; }
   .path .sep { color: var(--line); font-weight: 400; }
@@ -99,21 +113,30 @@
 <body>
 <main>
   <h1>cn<span>addr</span></h1>
-  <p class="lead">把一堆写法各异的中文地址倒进来，看看里面藏着什么：哪些认不出、哪些用的是早已撤销的地名、哪些其实是同一个地方、客户集中在哪里。全部在你的浏览器里运行，不上传任何内容。</p>
+  <p class="lead">发货前，把收货信息过一遍。把接龙、聊天记录、表格里复制来的姓名、电话和地址贴进来，逐条处理到“还剩 0 条”，再导出一张省、市、区分好列的发货表。全部在你的浏览器里运行，不上传任何内容。</p>
 
   <div class="drop" id="drop">
-    <textarea id="batch" rows="5" spellcheck="false" aria-label="多条地址，每行一条" placeholder="每行一条地址，直接粘贴；也可以把 .txt 文件拖到这里。表格里的地址，请复制那一列粘贴进来。"></textarea>
+    <textarea id="batch" rows="6" spellcheck="false" aria-label="收货信息，每行一条" placeholder="每行一条，顺序随意，例如：&#10;王建国 13800138000 杭州市西湖区文三路478号&#10;也可以把 .txt 文件拖到这里。表格里的内容，选中那几列复制后粘贴进来。"></textarea>
     <div class="options">
-      <label><input type="checkbox" id="batch-contacts"> 每行还带着姓名和电话</label>
-      <label><input type="checkbox" id="batch-towns"> 识别乡镇街道</label>
+      <label><input type="checkbox" id="batch-contacts" checked> 每行带着姓名和电话</label>
+      <label><input type="checkbox" id="batch-towns" checked> 识别乡镇街道</label>
     </div>
     <div class="actions">
-      <button type="button" class="primary" id="batch-run">看看这堆地址</button>
-      <button type="button" id="batch-sample">用 16,937 条真实地址试试</button>
+      <button type="button" class="primary" id="batch-run">开始检查</button>
+      <button type="button" id="orders-sample">用一份示例试试</button>
       <label class="file">选择文件<input type="file" id="batch-file" accept=".txt,text/plain"></label>
     </div>
   </div>
-  <div id="report" aria-live="polite"></div>
+  <div id="todo" aria-live="polite"></div>
+
+  <details id="more">
+    <summary>顺便看看：这批地址的分布</summary>
+    <div class="actions">
+      <button type="button" id="report-run">看上面这批的分布</button>
+      <button type="button" id="batch-sample">换成 16,937 条真实地址看看</button>
+    </div>
+    <div id="report" aria-live="polite"></div>
+  </details>
 
   <h2>只看一条</h2>
   <p class="lead" style="margin-bottom:10px">认出省、市、区县和乡镇，给出行政区划代码；也能把粘贴的收货信息拆成姓名、电话和地址。</p>
@@ -135,13 +158,13 @@
 
   <footer>
     <a href="https://github.com/Cici0221/cnaddr">cnaddr</a> 是用 MoonBit 写的开源库，编译成 JavaScript 后在本页运行。
-    示例里的 16,937 条地址来自 <a href="https://github.com/DQinYuan/chinese_province_city_area_mapper">cpca</a> 的测试数据，多数是公司地址。
+    示例里的收货信息是编的，姓名和电话都不是真人的；16,937 条地址来自 <a href="https://github.com/DQinYuan/chinese_province_city_area_mapper">cpca</a> 的测试数据，多数是公司地址。
     区划数据为 2025 年国家代码表，旧地名记录自 1981 年起。识别靠规则，会有认错和认不出的情况。
   </footer>
 </main>
 
 <script type="module">
-import { parse, parse_contact, successors, report, csv, outline } from "./cnaddr.js";
+import { parse, parse_contact, successors, report, csv, outline, check, shipping_csv } from "./cnaddr.js";
 
 const examples = [
   ["旧地名", "重庆市开县人民路1号", ""],
@@ -409,18 +432,224 @@ function showReport(data, seconds) {
 
   const download = el("button", { type: "button", class: "primary" }, "下载整理好的表格（CSV）");
   download.addEventListener("click", () => {
-    // The byte order mark makes Excel read the file as UTF-8.
-    const blob = new Blob(["\ufeff", csv()], { type: "text/csv;charset=utf-8" });
-    const link = el("a", { href: URL.createObjectURL(blob), download: "cnaddr.csv" });
-    link.click();
-    URL.revokeObjectURL(link.href);
+    saveFile(csv(), "cnaddr.csv");
   });
   target.append(el("div", { class: "actions" }, download,
     el("span", { class: "empty" }, "每行一条：省、市、区县、代码、道路、门牌号、楼栋、房间各占一列。")));
 }
 
-function fail(message) {
-  $("report").replaceChildren(el("div", { class: "card empty" }, message));
+function fail(message, target = "report") {
+  $(target).replaceChildren(el("div", { class: "card empty" }, message));
+}
+
+// ---- Checking parcels before they are shipped ----
+
+// The lines being worked on, blank where one was removed so that the
+// others keep their numbers, and what the user said needs no change.
+const parcels = { lines: [], accepted: new Set() };
+const SHOWN = 20;
+const kinds = [
+  ["未识别", "没有认出省市区，快递单上会缺地区。补上省市区，或者删掉不是地址的行。"],
+  ["电话可疑", "有一串像手机号的数字，但位数不对，多半是少抄或多抄了一位。"],
+  ["缺电话", "没有找到电话，快递员联系不上收件人。"],
+  ["缺姓名", "没有找到收件人姓名。"],
+  ["有没用上的数字", "这一行还有数字没归到电话、邮编或地址里，可能是写在城市前面的楼号、订单号，或者第二个写错的电话。导出的地址里不会带上它，请对着原文看一眼。"],
+  ["有歧义", "这个名称不止一个地方在用，比如好几个城市都有鼓楼区。点一下是哪一个。"],
+  ["缺区县", "只认到省或市，没有写到区县，分拣时容易走错。"],
+  ["缺详细地址", "只有省市区，后面没有路名和门牌，送不到门口。"],
+  ["旧地名", "写的是已经撤销或改名的地名，可以一键换成今天的写法。"],
+];
+const keyOf = (label, text) => `${label}|${text}`;
+const groupKey = (group) => "同一单|" + group.map((entry) => entry.text).sort().join("\n");
+
+function button(label, action, kind = "") {
+  const node = el("button", { type: "button", class: kind }, label);
+  node.addEventListener("click", action);
+  return node;
+}
+
+function setLine(line, text) {
+  parcels.lines[line - 1] = text;
+  showTodo();
+}
+
+function saveFile(text, name) {
+  // The byte order mark makes Excel read the file as UTF-8.
+  const blob = new Blob(["\ufeff", text], { type: "text/csv;charset=utf-8" });
+  const link = el("a", { href: URL.createObjectURL(blob), download: name });
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+// The issues of an entry that the user has not waved through.
+const openIssues = (entry) => entry.issues.filter((label) => !parcels.accepted.has(keyOf(label, entry.text)));
+
+// An entry is listed once, under the first of its issues; the others
+// are named beside it.
+function todoItem(entry, label) {
+  const issues = openIssues(entry);
+  const box = el("div", { class: "item" },
+    el("div", { class: "said" }, el("small", {}, `第 ${entry.line} 行`), entry.text));
+  if (entry.result) box.append(el("div", { class: "read" }, `认成：${entry.result}`));
+  const also = issues.filter((other) => other !== label);
+  if (also.length) box.append(el("div", { class: "read" }, `同时：${also.join("、")}`));
+  const actions = el("div", { class: "actions" });
+  if (issues.includes("有歧义")) {
+    for (const choice of entry.choices) actions.append(button(`是${choice.name}`, () => setLine(entry.line, choice.line)));
+  }
+  if (issues.includes("旧地名") && entry.modern) {
+    actions.append(button("换成今天的写法", () => setLine(entry.line, entry.modern)));
+  }
+  actions.append(button("自己改", () => {
+    const input = el("input", { type: "text", "aria-label": `第 ${entry.line} 行` });
+    input.value = entry.text;
+    const save = () => setLine(entry.line, input.value.trim());
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter") save(); });
+    actions.replaceChildren(button("保存", save, "primary"), button("取消", showTodo, "quiet"));
+    box.insertBefore(input, actions);
+    input.focus();
+  }));
+  actions.append(
+    button("不用改", () => {
+      for (const issue of issues) parcels.accepted.add(keyOf(issue, entry.text));
+      showTodo();
+    }, "quiet"),
+    button("删掉这条", () => setLine(entry.line, ""), "quiet"));
+  box.append(actions);
+  return box;
+}
+
+function todoSection(label, note, entries) {
+  const section = el("div", { class: "card" }, el("strong", {}, `${label} · ${number(entries.length)} 条`),
+    el("div", { class: "empty" }, note));
+  const bulk = el("div", { class: "bulk actions" });
+  const modern = entries.filter((entry) => entry.modern);
+  if (label === "旧地名" && modern.length > 1) {
+    bulk.append(button(`${number(modern.length)} 条全部换成今天的写法`, () => {
+      for (const entry of modern) parcels.lines[entry.line - 1] = entry.modern;
+      showTodo();
+    }));
+  }
+  if (entries.length > 1) {
+    bulk.append(button(`这 ${number(entries.length)} 条的“${label}”都不用改`, () => {
+      for (const entry of entries) parcels.accepted.add(keyOf(label, entry.text));
+      showTodo();
+    }));
+  }
+  if (bulk.children.length) section.append(bulk);
+  for (const entry of entries.slice(0, SHOWN)) section.append(todoItem(entry, label));
+  if (entries.length > SHOWN) {
+    section.append(el("div", { class: "item empty" }, `还有 ${number(entries.length - SHOWN)} 条，处理完上面的会接着出现。`));
+  }
+  return section;
+}
+
+function duplicateSection(groups) {
+  const section = el("div", { class: "card" }, el("strong", {}, `像是同一单录了两次 · ${number(groups.length)} 组`),
+    el("div", { class: "empty" }, $("batch-contacts").checked
+      ? "同一个电话（没有电话时看姓名）、同一个地址出现了不止一次，写法不同也算。确认是重复就只留一条，确实要发两份就都留着。"
+      : "同一个地址出现了不止一次，写法不同也算。确认是重复就只留一条，确实要发两份就都留着。"));
+  for (const group of groups.slice(0, SHOWN)) {
+    const box = el("div", { class: "item" });
+    for (const entry of group) {
+      box.append(el("div", { class: "said" }, el("small", {}, `第 ${entry.line} 行`), entry.text));
+    }
+    box.append(el("div", { class: "actions" },
+      button("只留第一条", () => {
+        for (const entry of group.slice(1)) parcels.lines[entry.line - 1] = "";
+        showTodo();
+      }),
+      button("都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
+    section.append(box);
+  }
+  if (groups.length > SHOWN) {
+    section.append(el("div", { class: "item empty" }, `还有 ${number(groups.length - SHOWN)} 组，处理完上面的会接着出现。`));
+  }
+  return section;
+}
+
+function showTodo() {
+  const target = $("todo");
+  let data;
+  try {
+    const text = parcels.lines.join("\n");
+    // Writing a long text into the box is slow, so it waits for a pause.
+    clearTimeout(parcels.writing);
+    parcels.writing = setTimeout(() => { if (parcels.lines.length) $("batch").value = text; }, 300);
+    data = JSON.parse(check(text, $("batch-towns").checked, $("batch-contacts").checked));
+  } catch (error) {
+    fail("这批内容没有处理成功。如果特别多，可以分几次试。", "todo");
+    return;
+  }
+  target.replaceChildren();
+  if (!data.total) {
+    target.append(el("div", { class: "card empty" }, "没有读到内容。每行写一条收货信息。"));
+    return;
+  }
+  const order = kinds.map(([label]) => label);
+  for (const entry of data.todo) entry.issues.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const sections = [];
+  const open = new Set();
+  for (const [label, note] of kinds) {
+    const entries = data.todo.filter((entry) => openIssues(entry)[0] === label);
+    for (const entry of entries) open.add(entry.line);
+    if (entries.length) sections.push(todoSection(label, note, entries));
+  }
+  const groups = data.duplicates.filter((group) => !parcels.accepted.has(groupKey(group)));
+  for (const group of groups) for (const entry of group) open.add(entry.line);
+  if (groups.length) sections.unshift(duplicateSection(groups));
+
+  const left = open.size;
+  const ready = data.total - left;
+  const headline = left
+    ? el("div", { class: "headline" }, `还剩 ${number(left)} 条要处理`,
+        el("small", {}, `共 ${number(data.total)} 条，${number(ready)} 条可以直接发。每处理一条，下面就少一条。`))
+    : el("div", { class: "headline done" }, `没有待处理的了，共 ${number(data.total)} 条`,
+        el("small", {}, "导出表格，把各列贴进快递批量下单的模板里。"));
+  const progress = el("div", { class: "progress", role: "progressbar", "aria-valuemin": "0",
+    "aria-valuemax": String(data.total), "aria-valuenow": String(ready) },
+    el("div", { style: `width:${ready * 100 / data.total}%` }));
+  const save = button(left ? "先导出发货表（CSV）" : "导出发货表（CSV）", () => saveFile(shipping_csv([...parcels.accepted].join("\n")), "发货表.csv"), left ? "" : "primary");
+  const exportBar = el("div", { class: "actions" }, save,
+    el("span", { class: "empty" }, left
+      ? "收件人、电话、省、市、区县、详细地址各一列；还没处理的问题写在“备注”列，最后一列是原文。"
+      : "收件人、电话、省、市、区县、详细地址各一列，最后一列是原文，方便核对。"));
+  target.append(headline, progress, exportBar, ...sections);
+}
+
+// What is in the box no longer matches the list: the list goes, so that
+// no button can put the old lines back over what was typed.
+function forgetParcels(note = "") {
+  clearTimeout(parcels.writing);
+  parcels.lines = [];
+  parcels.accepted = new Set();
+  $("todo").replaceChildren(...(note ? [el("div", { class: "card empty" }, note)] : []));
+}
+
+function startCheck() {
+  clearTimeout(parcels.writing);
+  // A spreadsheet row arrives with tabs between its cells, and files
+  // from old systems end their lines with a lone carriage return.
+  parcels.lines = $("batch").value.replaceAll("\t", " ").replace(/\r\n?/g, "\n").split("\n");
+  parcels.accepted = new Set();
+  showTodo();
+}
+
+async function loadOrders() {
+  const from = $("orders-sample");
+  from.disabled = true;
+  try {
+    const response = await fetch("./orders.txt");
+    if (!response.ok) throw new Error(String(response.status));
+    $("batch").value = await response.text();
+    $("batch-contacts").checked = true;
+    $("batch-towns").checked = true;
+    startCheck();
+  } catch (error) {
+    fail("示例没有取到，请稍后再试。", "todo");
+  } finally {
+    from.disabled = false;
+  }
 }
 
 function runBatch() {
@@ -442,8 +671,10 @@ async function loadSample() {
   try {
     const response = await fetch("./sample.txt");
     if (!response.ok) throw new Error(String(response.status));
+    forgetParcels();
     $("batch").value = await response.text();
     $("batch-contacts").checked = false;
+    $("more").open = true;
     runBatch();
   } catch (error) {
     fail("示例数据没有取到，请稍后再试。");
@@ -465,14 +696,23 @@ async function readFile(file) {
   if (!file) return;
   try {
     $("batch").value = decode(await file.arrayBuffer());
-    runBatch();
+    startCheck();
   } catch (error) {
-    fail("这个文件读不出来。请换成每行一条地址的文本文件。");
+    fail("这个文件读不出来。请换成每行一条的文本文件。", "todo");
   }
 }
 
-$("batch-run").addEventListener("click", runBatch);
+$("batch-run").addEventListener("click", startCheck);
+$("orders-sample").addEventListener("click", loadOrders);
+$("report-run").addEventListener("click", runBatch);
 $("batch-sample").addEventListener("click", loadSample);
+// Switching an option reads the same lines again.
+for (const id of ["batch-contacts", "batch-towns"]) {
+  $(id).addEventListener("input", () => { if (parcels.lines.length) showTodo(); });
+}
+$("batch").addEventListener("input", () => {
+  if (parcels.lines.length) forgetParcels("内容改过了，点“开始检查”重新过一遍。");
+});
 $("batch-file").addEventListener("change", (event) => {
   readFile(event.target.files[0]);
   // So that choosing the same file again is noticed.
@@ -511,7 +751,9 @@ for (const id of ["text", "towns", "every", "contact"]) $(id).addEventListener("
 $("code").addEventListener("input", lookupCode);
 run();
 lookupCode();
-// A link ending in #sample opens straight into the report on the examples.
+// A link ending in #orders opens straight into the example parcels, and
+// one ending in #sample into the report on the large set of addresses.
+if (location.hash === "#orders") loadOrders();
 if (location.hash === "#sample") loadSample();
 </script>
 </body>

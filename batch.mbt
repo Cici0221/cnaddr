@@ -13,6 +13,18 @@ pub(all) enum Issue {
   NoCounty
   /// Nothing follows the region names: no road, no house number.
   NoDetail
+  /// Delivery details without a recipient.
+  NoName
+  /// Delivery details without a phone number.
+  NoPhone
+  /// Delivery details without a phone number, but with a run of digits
+  /// that looks like one written wrongly, or with a number that is too
+  /// short or too long for a mobile number.
+  BadPhone
+  /// Delivery details with digits that went into neither a phone number,
+  /// the postcode nor the address: a building written before the city, an
+  /// order number, a second phone number with a digit missing.
+  StrayNumber
 }
 
 ///|
@@ -36,12 +48,26 @@ pub struct Batch {
   entries : Array[Entry]
   /// Whether the lines were read as delivery details.
   contacts : Bool
+  /// What the lines were read with, to read a corrected line the same way.
+  priv hints : Map[String, String]
+  priv gazetteer : Gazetteer
 }
 
 ///|
-/// Every kind of issue, in the order reports list them.
+/// Every kind of issue, in the order reports list them. The last four
+/// only arise in a batch read with `contacts`.
 pub fn Issue::all() -> Array[Issue] {
-  [Unrecognized, Ambiguous, FormerName, NoCounty, NoDetail]
+  [
+    Unrecognized,
+    Ambiguous,
+    FormerName,
+    NoCounty,
+    NoDetail,
+    NoName,
+    NoPhone,
+    BadPhone,
+    StrayNumber,
+  ]
 }
 
 ///|
@@ -122,30 +148,43 @@ pub fn Batch::read(
 ) -> Batch {
   let entries : Array[Entry] = []
   for i, line in lines {
-    // A byte order mark or a zero-width space is not part of an address.
-    let visible = String::from_iter(line.iter().filter(c => !is_invisible(c)))
-    let text = visible.trim().to_owned()
-    if text == "" {
-      continue
+    if read_entry(i + 1, line, contacts, hints, gazetteer) is Some(entry) {
+      entries.push(entry)
     }
-    let contact = if contacts {
-      parse_contact(text, hints~, gazetteer~)
-    } else {
-      {
-        name: None,
-        phones: [],
-        postcode: None,
-        address: parse(text, hints~, gazetteer~),
-      }
-    }
-    entries.push({
-      line: i + 1,
-      text,
-      contact,
-      issues: issues_of(contact.address),
-    })
   }
-  { entries, contacts, }
+  { entries, contacts, hints, gazetteer, }
+}
+
+///|
+/// Reads one line; `None` for a blank one.
+fn read_entry(
+  number : Int32,
+  line : String,
+  contacts : Bool,
+  hints : Map[String, String],
+  gazetteer : Gazetteer,
+) -> Entry? {
+  // A byte order mark or a zero-width space is not part of an address.
+  let visible = String::from_iter(line.iter().filter(c => !is_invisible(c)))
+  let text = visible.trim().to_owned()
+  if text == "" {
+    return None
+  }
+  let contact = if contacts {
+    parse_contact(text, hints~, gazetteer~)
+  } else {
+    {
+      name: None,
+      phones: [],
+      postcode: None,
+      address: parse(text, hints~, gazetteer~),
+    }
+  }
+  let issues = issues_of(contact.address)
+  if contacts {
+    issues.append(contact_issues(text, contact))
+  }
+  Some({ line: number, text, contact, issues, })
 }
 
 ///|

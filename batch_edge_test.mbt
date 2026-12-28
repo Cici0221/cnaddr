@@ -242,6 +242,7 @@ test "names after a repeated prefecture are still read" {
 ///|
 test "every kind of issue has a label" {
   json_inspect(@cnaddr.Issue::all().map(issue => issue.label()), content=[
-    "未识别", "有歧义", "旧地名", "缺区县", "缺详细地址",
+    "未识别", "有歧义", "旧地名", "缺区县", "缺详细地址", "缺姓名",
+    "缺电话", "电话可疑", "有没用上的数字",
   ])
 }

@@ -118,6 +118,10 @@ pub fn Issue::label(self : Issue) -> String {
     FormerName => "旧地名"
     NoCounty => "缺区县"
     NoDetail => "缺详细地址"
+    NoName => "缺姓名"
+    NoPhone => "缺电话"
+    BadPhone => "电话可疑"
+    StrayNumber => "有没用上的数字"
   }
 }
 

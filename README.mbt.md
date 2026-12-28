@@ -375,6 +375,46 @@ test "read many addresses at once" {
 
 拿测试数据里的 16,937 条真实地址试：命令行 0.16 秒读完，找出 47 组写法不同的同一地址；用得最多的旧地名是江干区（2021 年撤销），有 100 条。
 
+### 发货前检查
+
+把一批收货信息当作一张待办清单来处理：哪几行寄不出去、哪几行像是同一单录了两次，能替人改的直接给出改好的那一行。[在线演示](https://cici0221.github.io/cnaddr/#orders)就是用这几个函数做的。
+
+```mbt check
+///|
+test "checking parcels before shipping" {
+  let batch = @cnaddr.Batch::read(
+    [
+      "张三 13800138000 朝阳区建国路89号", "李四 1390013900 重庆市开县人民路1号",
+      "张三 138-0013-8000 北京朝阳区建国路 89 号",
+    ],
+    contacts=true,
+  )
+  // 朝阳区 is ambiguous; each reading comes with the line that settles it.
+  let choices = batch.choices(batch.entries[0])
+  inspect(
+    choices[0].line,
+    content="张三 13800138000 北京市朝阳区建国路89号",
+  )
+  inspect(choices[1].region.full_name(), content="吉林省长春市朝阳区")
+  // A phone number with a digit missing, and a name retired in 2016.
+  json_inspect(batch.entries[1].issues.map(issue => issue.label()), content=[
+    "旧地名", "电话可疑",
+  ])
+  guard batch.modern(batch.entries[1]) is Some(fix) else { fail("no fix") }
+  inspect(fix.line, content="李四 1390013900 重庆市开州区人民路1号")
+}
+```
+
+| | |
+|---|---|
+| `Issue` 新增的四种 | `NoName` 缺姓名、`NoPhone` 缺电话、`BadPhone` 电话位数不对、`StrayNumber` 有数字没归到电话、邮编或地址里（多半是写在城市前面的楼号） |
+| `choices(entry)` | 有歧义的那一行可能指的每个地方，各带一行改好的原文 |
+| `modern(entry)` | 用了旧地名的那一行换成今天写法后的原文 |
+| `duplicates()` | 像是同一单录了两次的行：同一个电话（没有电话时看姓名）、同一个地址，写法不同也算 |
+| `to_shipping_csv(waived?)` | 发货表：收件人、电话、省、市、区县、详细地址、备注、原文 |
+
+`choices` 和 `modern` 给出的那一行只替换地名，其余文字原样保留；每一行都重新读过一遍，确认姓名、电话没变，问题确实消失，才会给出。做不到的就不给，由人来改。
+
 ### 查区划代码
 
 ```mbt check
@@ -423,6 +463,7 @@ $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 | `parse_contact(text, hints?)` | 把收货信息拆成姓名、电话、邮编和地址，返回 `Contact` |
 | `parse_detail(text)`、`Address::structure()` | 把详细地址拆成道路、门牌号、楼栋、房间等，返回 `Detail` |
 | `Batch::read(lines, contacts?, hints?)` | 一次读入多条地址，返回可以统计和比较的 `Batch` |
+| `Batch::choices / modern / duplicates / to_shipping_csv` | 发货前检查：给出改好的行、找出重复的单、导出发货表 |
 | `Region::distance_to / location / zone` | 两个区划之间的直线距离、中心点、所属大区 |
 | `lookup(adcode)` | 按 2、4、6 或 12 位代码查现行的 `Region` |
 | `search(name)` | 一个名称、简称或旧名可能指的所有现行 `Region` |
@@ -523,6 +564,7 @@ the reference is more specific: 24
 - 重名区的默认值来自一批较早的企业地址，偏向商业活动多的城市，也反映不了之后新设的区。
 - `parse_contact` 靠规则判断，已知认不好的情况：没有任何间隔、紧贴在地址后面的姓名（"…文三路1号张三"）；没有标签时不在常见姓氏表里的姓名和昵称；一段文字里只取一个姓名；带间隔号的姓名（"买买提·艾力"）没有标签时只在最前面才认；"电话1""Tel"这类标签写法不认；以"地址""邮编"开头的楼名会被当成标签；备注词的名单是人工列的，不在名单里的短词可能被当成姓名。地址里各识别出的名称的位置，是相对于拼接后的地址文字，不是相对于原文。
 - `parse_detail` 靠词尾和量词判断，已知认不好的情况：一段文字里写了两个地址时只拆第一个，第二个留在 `rest`；没有词尾的地点名单独出现时不认（"文三路1号东方通信"）；两个楼栋中间有空格时后一个留在 `rest`（"T3 B座"）；名字本身以"村""苑""城"等字结尾又紧跟别的名字时可能切错位置；繁体字的"號""樓"不认；片区和地标都放在 `area` 里，不再细分。
+- 发货前检查：`duplicates` 把乡镇写了和没写的两行当成两处，认不出"一号"和"1号"；"电话可疑"只查像手机号而位数不对的数字，中间有空格的（"138 0013 800"）和座机少位认不出，只报"缺电话"；写在第一个地名前面的文字（"3号楼 杭州市…"）不在详细地址里，带数字的会报"有没用上的数字"，不带数字的（"放门口"）只留在发货表最后的"原文"列。香港、澳门的地址即使写了区也会报"缺区县"。发货表的列顺序是通用的，没有对着哪一家快递的模板做过。
 - `Batch` 只读 UTF-8 文本（网页会自动识别 GBK），不解析 CSV 的引号和列；每行只读一条地址；一行里写了两个地址时只取第一个。`same_place` 只比较字面，认不出"一号"和"1号"、"大厦"和"大楼"这类同义写法。只用了一次的旧地名有可能是误读（"番禺市桥"里的市桥是镇名），`former_names` 排在前面的才可靠。
 - `extract` 不给出详细地址，`detail` 恒为空。
 - 写错或不可能成立的 `hints` 会被忽略，不报错。

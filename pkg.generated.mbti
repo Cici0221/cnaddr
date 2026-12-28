@@ -57,17 +57,22 @@ pub fn Address::uses_former_name(Self) -> Bool
 pub struct Batch {
   entries : Array[Entry]
   contacts : Bool
+  // private fields
 }
+pub fn Batch::choices(Self, Entry) -> Array[Fix]
 pub fn Batch::clean(Self) -> Array[Entry]
 pub fn Batch::count(Self, Issue) -> Int32
+pub fn Batch::duplicates(Self) -> Array[Array[Entry]]
 pub fn Batch::former_names(Self) -> Array[(FormerName, Int32)]
 pub fn Batch::hub(Self) -> Hub?
+pub fn Batch::modern(Self, Entry) -> Fix?
 pub fn Batch::read(Array[String], contacts? : Bool, hints? : Map[String, String], gazetteer? : Gazetteer) -> Self
 pub fn Batch::repeats(Self) -> Int32
 pub fn Batch::same_place(Self) -> Array[Array[Entry]]
 pub fn Batch::shared_phones(Self) -> Array[(String, Array[Entry])]
 pub fn Batch::tally(Self, Level) -> Array[(Region, Int32)]
 pub fn Batch::to_csv(Self) -> String
+pub fn Batch::to_shipping_csv(Self, waived? : (Entry, Issue) -> Bool) -> String
 pub fn Batch::with_issue(Self, Issue) -> Array[Entry]
 pub fn Batch::zones(Self) -> Array[(String, Int32)]
 
@@ -104,6 +109,11 @@ pub struct Entry {
   issues : Array[Issue]
 }
 
+pub struct Fix {
+  region : Region
+  line : String
+}
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub struct FormerName {
   name : String
@@ -136,8 +146,13 @@ pub(all) enum Issue {
   FormerName
   NoCounty
   NoDetail
+  NoName
+  NoPhone
+  BadPhone
+  StrayNumber
 }
 pub fn Issue::all() -> Array[Self]
+pub fn Issue::is_about_contact(Self) -> Bool
 pub fn Issue::label(Self) -> String
 
 #derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)

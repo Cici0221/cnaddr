@@ -1,0 +1,354 @@
+///|
+/// Whether the issue is about what stands beside the address, not about
+/// the address. Only a batch read with `contacts` has such issues.
+pub fn Issue::is_about_contact(self : Issue) -> Bool {
+  self is (NoName | NoPhone | BadPhone | StrayNumber)
+}
+
+///|
+/// The shortest and the longest run of digits that looks like a mobile
+/// number written with digits missing or digits too many.
+const NEARLY_MOBILE_MIN : Int32 = 9
+
+///|
+const NEARLY_MOBILE_MAX : Int32 = 13
+
+///|
+/// Whether a run of digits begins like a mobile number, is about as long
+/// as one and is not one.
+fn is_broken_mobile(digits : ArrayView[Char]) -> Bool {
+  digits is ['1', '3'..<='9', ..] &&
+  digits.length() >= NEARLY_MOBILE_MIN &&
+  digits.length() <= NEARLY_MOBILE_MAX &&
+  digits.length() != 11
+}
+
+///|
+/// Whether a number that was taken as a phone number, such as one under
+/// the label 电话, is a mobile number with digits missing or too many.
+fn is_suspicious(number : String) -> Bool {
+  !is_mobile(number) &&
+  is_broken_mobile(number.iter().filter(is_ascii_digit).collect())
+}
+
+///|
+/// Whether the text has a run of digits that is a mobile number with
+/// digits missing or too many: "1380013800" or "138-0013-800". A run that
+/// touches a Latin letter is a code of some kind, as in "SF1380013800".
+fn has_broken_phone(text : String) -> Bool {
+  let chars : Array[Char] = text.iter().map(to_half_width).collect()
+  let letter_at = (i : Int32) => {
+    chars.get(i).map(is_ascii_letter).unwrap_or(false)
+  }
+  let mut at = 0
+  while at < chars.length() {
+    if !is_ascii_digit(chars[at]) {
+      at += 1
+      continue
+    }
+    let start = at
+    let digits : Array[Char] = []
+    while at < chars.length() {
+      if is_ascii_digit(chars[at]) {
+        digits.push(chars[at])
+      } else if !(chars[at] == '-' &&
+        chars.get(at + 1).map(is_ascii_digit).unwrap_or(false)) {
+        break
+      }
+      at += 1
+    }
+    if !letter_at(start - 1) && !letter_at(at) && is_broken_mobile(digits) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// The digits of the line that went into neither a phone number, the
+/// postcode nor the detail of the address, sorted. A building written
+/// before the city leaves its number here, and so does an order number.
+fn stray_digits(text : String, contact : Contact) -> String {
+  let counts : Array[Int32] = Array::make(10, 0)
+  let count = (source : String, step : Int32) => {
+    for raw in source {
+      let c = to_half_width(raw)
+      if is_ascii_digit(c) {
+        let digit = c.to_int() - '0'.to_int()
+        counts[digit] = counts[digit] + step
+      }
+    }
+  }
+  count(text, 1)
+  contact.phones.each(phone => count(phone, -1))
+  count(contact.postcode.unwrap_or(""), -1)
+  count(contact.address.detail, -1)
+  let out = StringBuilder()
+  for digit in 0..<10 {
+    for _ in 0..<counts[digit] {
+      out.write_string(digit.to_string())
+    }
+  }
+  // +86 before a mobile number is dropped from its normal form.
+  if out.to_string() == "68" {
+    ""
+  } else {
+    out.to_string()
+  }
+}
+
+///|
+/// What is wrong beside the address in delivery details.
+fn contact_issues(text : String, contact : Contact) -> Array[Issue] {
+  let issues : Array[Issue] = []
+  if contact.name is None {
+    issues.push(NoName)
+  }
+  if contact.phones.is_empty() {
+    issues.push(if has_broken_phone(text) { BadPhone } else { NoPhone })
+  } else if contact.phones.iter().any(is_suspicious) {
+    issues.push(BadPhone)
+  }
+  if !issues.contains(BadPhone) && stray_digits(text, contact) != "" {
+    issues.push(StrayNumber)
+  }
+  issues
+}
+
+///|
+/// The index at or after `from` where `word` is written, if anywhere.
+fn index_of(chars : Array[Char], word : Array[Char], from : Int32) -> Int32? {
+  for at in from..<=(chars.length() - word.length()) {
+    if word_at(chars, at, word) {
+      return Some(at)
+    }
+  }
+  None
+}
+
+///|
+/// The line of the entry with the names of its address taken out and the
+/// full name of `region` put where the first of them stood. Everything
+/// else stays as written. `None` when the names cannot be found in the
+/// line as they were read.
+fn with_region(entry : Entry, region : Region) -> String? {
+  let chars = entry.text.to_array()
+  let out = StringBuilder()
+  let mut at = 0
+  let mut placed = false
+  for mention in entry.contact.address.mentions {
+    let word = mention.text.to_array()
+    guard index_of(chars, word, at) is Some(found) else { return None }
+    out.write_string(text_of(chars[at:found]))
+    if !placed {
+      out.write_string(region.full_name())
+      placed = true
+    }
+    at = found + word.length()
+  }
+  if !placed {
+    return None
+  }
+  out.write_string(text_of(chars[at:]))
+  Some(out.to_string())
+}
+
+///|
+/// A way to settle an entry without typing: the region meant, and the
+/// line to put in the place of the entry's.
+pub struct Fix {
+  region : Region
+  line : String
+}
+
+///|
+/// The line of `entry` rewritten for `region`, when reading it back gives
+/// the same recipient, phone numbers and postcode, lies in `region`, and
+/// `settled` holds for it.
+fn Batch::fix(
+  self : Batch,
+  entry : Entry,
+  region : Region,
+  settled : (Entry) -> Bool,
+) -> Fix? {
+  guard with_region(entry, region) is Some(line) else { return None }
+  guard read_entry(entry.line, line, self.contacts, self.hints, self.gazetteer)
+    is Some(again) else {
+    return None
+  }
+  let same_people = again.contact.name == entry.contact.name &&
+    again.contact.phones == entry.contact.phones &&
+    again.contact.postcode == entry.contact.postcode
+  let there = match again.contact.address.region() {
+    Some(found) => found.belongs_to(region)
+    None => false
+  }
+  if line != entry.text && same_people && there && settled(again) {
+    Some({ region, line, })
+  } else {
+    None
+  }
+}
+
+///|
+/// The readings of an ambiguous entry: the one that was chosen first,
+/// then the others, each with the line that says so in full. Only the
+/// names of the address change in that line, and reading it gives that
+/// region without ambiguity; a reading for which no such line can be made
+/// is left out. Empty when the entry is not ambiguous.
+///
+/// ```mbt check
+/// test {
+///   let batch = @cnaddr.Batch::read(["急件 朝阳区建国路89号"])
+///   let choices = batch.choices(batch.entries[0])
+///   inspect(choices[0].line, content="急件 北京市朝阳区建国路89号")
+///   inspect(choices[1].region.full_name(), content="吉林省长春市朝阳区")
+/// }
+/// ```
+pub fn Batch::choices(self : Batch, entry : Entry) -> Array[Fix] {
+  let address = entry.contact.address
+  guard address.region() is Some(chosen) && address.is_ambiguous() else {
+    return []
+  }
+  [chosen, ..address.alternatives].filter_map(region => {
+    self.fix(entry, region, again => !again.issues.contains(Ambiguous))
+  })
+}
+
+///|
+/// The entry's line with today's names, when it was written with a
+/// retired one, it is clear which region is meant, and the line reads
+/// back without a retired name.
+pub fn Batch::modern(self : Batch, entry : Entry) -> Fix? {
+  let address = entry.contact.address
+  match address.region() {
+    Some(region) if address.uses_former_name() && !address.is_ambiguous() =>
+      self.fix(entry, region, again => {
+        !again.issues.contains(FormerName) && !again.issues.contains(Ambiguous)
+      })
+    _ => None
+  }
+}
+
+///|
+/// What makes two entries the same parcel: who it goes to, by phone or
+/// else by name, and where, down to the township and to any number
+/// written outside the address. `None` when the entry says too little: an
+/// address too vague to compare, or delivery details without a name and
+/// without a phone.
+fn Batch::parcel_key(self : Batch, entry : Entry) -> String? {
+  let contact = entry.contact
+  let address = contact.address
+  guard place_key(address) is Some(_) && address.adcode() is Some(adcode) else {
+    return None
+  }
+  let place = "\{adcode}|\{plain_detail(address.detail)}"
+  if self.contacts {
+    let who = contact.phone().unwrap_or(contact.name.unwrap_or(""))
+    if who == "" {
+      None
+    } else {
+      Some("\{who}|\{place}|\{stray_digits(entry.text, contact)}")
+    }
+  } else if leads_with_number(entry) {
+    None
+  } else {
+    Some(place)
+  }
+}
+
+///|
+/// Groups of entries that look like one parcel entered more than once.
+/// In a batch of delivery details: the same phone number, or without one
+/// the same name, at the same place, however the address is spelled. In a
+/// batch of addresses alone: the same place. In the order of the input.
+///
+/// A township written in one entry and left out in the other keeps them
+/// apart, and so does "一号" against "1号".
+///
+/// ```mbt check
+/// test {
+///   let batch = @cnaddr.Batch::read(
+///     [
+///       "张三 13800138000 杭州市西湖区文三路1号", "李四 13900139000 杭州市西湖区文三路1号",
+///       "张三 138-0013-8000 浙江杭州西湖区文三路 1 号",
+///     ],
+///     contacts=true,
+///   )
+///   json_inspect(
+///     batch.duplicates().map(group => group.map(entry => entry.line)),
+///     content=[[1, 3]],
+///   )
+/// }
+/// ```
+pub fn Batch::duplicates(self : Batch) -> Array[Array[Entry]] {
+  let groups : Map[String, Array[Entry]] = Map([])
+  for entry in self.entries {
+    if self.parcel_key(entry) is Some(key) {
+      match groups.get(key) {
+        Some(group) => group.push(entry)
+        None => groups[key] = [entry]
+      }
+    }
+  }
+  groups.values().filter(group => group.length() > 1).collect()
+}
+
+///|
+const SHIPPING_HEADER : String = "收件人,电话,省,市,区县,详细地址,备注,原文"
+
+///|
+/// The city column of a courier's form. A province-level city stands in
+/// its own city column, and a county-level city directly below its
+/// province in both the city and the county column.
+fn shipping_city(address : Address) -> String {
+  match address {
+    { city: Some(city), .. } => city.name
+    { province: Some(province), county: Some(county), .. } =>
+      if is_municipality(province) {
+        province.name
+      } else {
+        county.name
+      }
+    { province: Some(province), .. } if is_municipality(province) =>
+      province.name
+    _ => ""
+  }
+}
+
+///|
+/// The batch as the table couriers ask for when many parcels are entered
+/// at once: recipient, the number to call, province, city, county and the
+/// rest of the address, which begins with the township when one was
+/// recognized. 备注 names what is still wrong with the row, except the
+/// issues for which `waived` holds, and the last column is the line as it
+/// was written, because text before the first place name is in no other
+/// column. Rows end with a line feed, and fields are guarded as in
+/// `to_csv`.
+pub fn Batch::to_shipping_csv(
+  self : Batch,
+  waived~ : (Entry, Issue) -> Bool = (_, _) => false,
+) -> String {
+  let out = StringBuilder()
+  out.write_string(SHIPPING_HEADER)
+  out.write_char('\n')
+  let name = (region : Region?) => region.map(r => r.name).unwrap_or("")
+  for entry in self.entries {
+    let contact = entry.contact
+    let address = contact.address
+    let open = entry.issues.filter(issue => !waived(entry, issue))
+    let row = [
+      contact.name.unwrap_or(""),
+      contact.phone().unwrap_or(""),
+      name(address.province),
+      shipping_city(address),
+      name(address.county),
+      "\{name(address.town)}\{address.detail}",
+      open.map(issue => issue.label()).join(" "),
+      entry.text,
+    ]
+    out.write_string(row.map(csv_field).join(","))
+    out.write_char('\n')
+  }
+  out.to_string()
+}

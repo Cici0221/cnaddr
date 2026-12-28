@@ -18,6 +18,12 @@ priv enum Trust {
   /// only counts directly after the city it belongs to, as in "阳泉市城区";
   /// a few characters on, the "新区" of "唐山高新区" is part of another word.
   Adjacent
+  /// A town without its suffix, such as 花桥 for 花桥镇. Estates, roads and
+  /// companies carry such names too, so it only counts directly after a
+  /// city or county and before a road, village or community with a name of
+  /// its own, as in "昆山市花桥光明路". It never decides which of several
+  /// same-named districts is meant.
+  Leading
 }
 
 ///|

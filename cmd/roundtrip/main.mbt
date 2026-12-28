@@ -54,9 +54,15 @@ fn Tally::record(
 ) -> Unit {
   let outcome = classify(address, expected)
   self.counts[outcome] = self.counts.get_or_default(outcome, 0) + 1
-  if !(outcome is (Exact | Listed)) && self.failures.length() < 400 {
+  let describe = () => {
     let got = address.region().map(r => r.full_name()).unwrap_or("-")
-    self.failures.push("\{text}  expected \{expected.full_name()}, got \{got}")
+    "\{text}  expected \{expected.full_name()}, got \{got}"
+  }
+  // A wrong answer is worse than none, so those are listed first.
+  if outcome is Wrong {
+    self.failures.insert(0, describe())
+  } else if !(outcome is (Exact | Listed)) && self.failures.length() < 400 {
+    self.failures.push(describe())
   }
 }
 
@@ -100,6 +106,18 @@ fn shortened(name : String) -> String {
 
 ///|
 const STREET : String = "人民路1号"
+
+///|
+/// A town name without its suffix, and the suffix. Written here
+/// independently of the library's own rules.
+fn bare_town(name : String) -> (String, String)? {
+  for suffix in ["街道", "镇", "乡"] {
+    if name.strip_suffix(suffix) is Some(bare) && bare.length() >= 2 {
+      return Some((bare.to_owned(), suffix))
+    }
+  }
+  None
+}
 
 ///|
 /// Every county in force with the province and, where there is one, the city
@@ -162,6 +180,16 @@ fn main {
   let retired = Tally::new("省+已撤销的旧名")
   let town_full = Tally::new("省+市+区县+乡镇")
   let town_county = Tally::new("区县（或市）+乡镇")
+  let town_short = Tally::new("区县（或市）+乡镇简称")
+  let town_other = Tally::new("区县（或市）+乡镇换后缀")
+  let town_variants = (parent : String, town : @cnaddr.Region) => {
+    guard bare_town(town.name) is Some((bare, suffix)) else { return }
+    let text = "\{parent}\{bare}\{STREET}"
+    town_short.record(text, town, @towns.parse(text))
+    let other = if suffix == "街道" { "镇" } else { "街道" }
+    let text = "\{parent}\{bare}\{other}\{STREET}"
+    town_other.record(text, town, @towns.parse(text))
+  }
   let all = counties()
   for entry in all {
     let (province, city, county) = entry
@@ -181,6 +209,7 @@ fn main {
       town_full.record(text, town, @towns.parse(text))
       let text = "\{a}\{town.name}\{STREET}"
       town_county.record(text, town, @towns.parse(text))
+      town_variants(a, town)
     }
   }
   for province in @cnaddr.provinces() {
@@ -195,6 +224,7 @@ fn main {
         town_full.record(text, town, @towns.parse(text))
         let text = "\{city.name}\{town.name}\{STREET}"
         town_county.record(text, town, @towns.parse(text))
+        town_variants(city.name, town)
       }
     }
   }
@@ -216,7 +246,9 @@ fn main {
   let required = [
     full, short_upper, no_province, no_city, spaced, prefixed, cities, town_full,
   ]
-  let optional = [alone, short_cities, retired, town_county]
+  let optional = [
+    alone, short_cities, retired, town_county, town_short, town_other,
+  ]
   println(
     "写法\t总数\t认对\t列为候选\t只认到上级\t认错\t没认出\t认回率",
   )

@@ -56,6 +56,11 @@ pub fn Gazetteer::standard() -> Gazetteer {
 /// districts is meant, and a repeated name before it is no longer left in
 /// the detail.
 ///
+/// A place named as a township, town or subdistrict (乡, 镇, 街道) is also
+/// found when its suffix is written as 镇 or 街道 instead, and, directly
+/// after its county or city and before a road with a name of its own,
+/// without the suffix: "昆山市花桥光明路" is 花桥镇.
+///
 /// ```mbt check
 /// test {
 ///   let gazetteer = @cnaddr.Gazetteer::standard().with_places([
@@ -99,6 +104,14 @@ pub fn Gazetteer::with_places(
     trie.insert(region.name, {
       region,
       trust: Context,
+      former: None,
+      parts: [],
+    })
+  }
+  for other in place_aliases(by_code) {
+    trie.insert(other.text, {
+      region: other.region,
+      trust: other.trust,
       former: None,
       parts: [],
     })

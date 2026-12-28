@@ -99,7 +99,11 @@ fn Choice::alternatives(self : Choice) -> Array[Region] {
   for other in self.others {
     let contains_choice = other.former is Some(_) &&
       self.region.belongs_to(other.region)
-    if !contains_choice && !found.any(r => r.adcode == other.region.adcode) {
+    // A town is not another meaning of a name read as a county or city.
+    let below = other.region.level is Town && !(self.region.level is Town)
+    if !contains_choice &&
+      !below &&
+      !found.any(r => r.adcode == other.region.adcode) {
       found.push(other.region)
     }
   }
@@ -234,66 +238,6 @@ fn Draft::finish(self : Draft, rest : String, with_detail~ : Bool) -> Address {
 }
 
 ///|
-fn is_digit(c : Char) -> Bool {
-  c is ('0'..<='9' | '０'..<='９')
-}
-
-///|
-fn is_chinese_numeral(c : Char) -> Bool {
-  c
-  is ('一'
-  | '二'
-  | '三'
-  | '四'
-  | '五'
-  | '六'
-  | '七'
-  | '八'
-  | '九'
-  | '十')
-}
-
-///|
-/// Whether `c` is a Chinese character (CJK Unified Ideographs block).
-fn is_han(c : Char) -> Bool {
-  c is ('\u{4E00}'..<='\u{9FFF}')
-}
-
-///|
-/// Whether the characters from `start` read like the rest of a street name:
-/// an optional direction, an optional number, then 路, 街, 巷, 大道, 大街,
-/// or a 道 that no place name follows. "南京" in "南京西路" names a street in
-/// 上海, not the city.
-///
-/// Numbered streets such as "凤城五路" are only assumed when `numbered` is
-/// set; below a known parent, "常州五一路" is 常州 followed by 五一路.
-fn continues_as_street(
-  chars : Array[Char],
-  start : Int32,
-  numbered~ : Bool,
-) -> Bool {
-  let after_direction = match chars.get(start) {
-    Some('东' | '西' | '南' | '北' | '中') => start + 1
-    _ => start
-  }
-  let after_number = for i = after_direction {
-    match chars.get(i) {
-      Some(c) if numbered && (is_digit(c) || is_chinese_numeral(c)) =>
-        continue i + 1
-      _ => break i
-    }
-  }
-  match (chars.get(after_number), chars.get(after_number + 1)) {
-    (Some('路' | '街' | '巷'), _) => true
-    (Some('大'), Some('道' | '街')) => true
-    // "解放道12号" is a street; "东莞道滘镇" is 东莞 and the town 道滘.
-    (Some('道'), None) => true
-    (Some('道'), Some(next)) => !is_han(next)
-    _ => false
-  }
-}
-
-///|
 /// Whether a name with this trust counts at `start..end`.
 fn is_trusted(
   trust : Trust,
@@ -302,6 +246,7 @@ fn is_trusted(
   end : Int32,
   context : Region?,
   after_gap~ : Bool,
+  weak~ : Bool,
 ) -> Bool {
   let street = () => continues_as_street(chars, end, numbered=context is None)
   match trust {
@@ -309,6 +254,11 @@ fn is_trusted(
     Short => !street()
     Context => context is Some(_) && !street()
     Adjacent => context is Some(_) && !after_gap
+    Leading =>
+      weak &&
+      !after_gap &&
+      context is Some({ level: City | County, .. }) &&
+      own_name_follows(chars, end)
     Boundary => {
       let at_boundary = start == 0 || !is_han(chars[start - 1])
       at_boundary || (context is Some(_) && !after_gap)
@@ -331,13 +281,18 @@ fn readings_at(
   start : Int32,
   context : Region?,
   after_gap~ : Bool = false,
+  weak~ : Bool = true,
 ) -> Array[Reading] {
   let chars = source.chars
   source.gazetteer
   .matches_at(chars, start)
   .filter_map(m => {
-    let candidates = m.entries.filter_map(e => {
-      if is_trusted(e.trust, chars, start, m.end, context, after_gap~) {
+    let candidates = own_names_first(
+      m.entries,
+      source.slice(start, m.end),
+      context,
+    ).filter_map(e => {
+      if is_trusted(e.trust, chars, start, m.end, context, after_gap~, weak~) {
         Some(Candidate::{ region: e.region, former: e.former, parts: e.parts, })
       } else {
         None
@@ -352,10 +307,17 @@ fn readings_at(
 }
 
 ///|
-/// Whether some name directly after `end` can follow `region`.
+/// Whether some name directly after `end` can follow `region`. A town
+/// without its suffix is too weak a sign to count: "朝阳区南湖光明路" stays
+/// in the 朝阳区 that most addresses mean.
 fn continues(source : Source, end : Int32, region : Region) -> Bool {
   !source.is_deepest(region) &&
-  !readings_at(source, skip_separators(source.chars, end), Some(region)).is_empty()
+  !readings_at(
+    source,
+    skip_separators(source.chars, end),
+    Some(region),
+    weak=false,
+  ).is_empty()
 }
 
 ///|
@@ -491,49 +453,6 @@ fn former_prefecture(
     }
   }
   None
-}
-
-///|
-/// Skips what people put between the parts of an address without meaning
-/// anything by it: white space, punctuation and the word 市辖区.
-fn skip_separators(chars : Array[Char], start : Int32) -> Int32 {
-  for i = start {
-    match chars.get(i) {
-      Some(
-        ' '
-        | '\t'
-        | '\n'
-        | '\r'
-        | '　'
-        | ','
-        | '，'
-        | '、'
-        | '-'
-        | '/'
-        | '·',
-      ) => continue i + 1
-      _ => {
-        let after_word = skip_filler_word(chars, i)
-        if after_word == i {
-          break i
-        }
-        continue after_word
-      }
-    }
-  }
-}
-
-///|
-/// Skips the bookkeeping word 市辖区, which official tables put between a
-/// city and its districts and which names no place.
-fn skip_filler_word(chars : Array[Char], start : Int32) -> Int32 {
-  if chars.get(start) is Some('市') &&
-    chars.get(start + 1) is Some('辖') &&
-    chars.get(start + 2) is Some('区') {
-    start + 3
-  } else {
-    start
-  }
 }
 
 ///|
@@ -714,7 +633,15 @@ fn leading_prefecture(source : Source, start : Int32) -> Reading? {
     for entry in found.entries {
       guard entry.former is Some(former) &&
         level_of_adcode(former.adcode) is City &&
-        is_trusted(entry.trust, chars, start, found.end, None, after_gap=false) else {
+        is_trusted(
+          entry.trust,
+          chars,
+          start,
+          found.end,
+          None,
+          after_gap=false,
+          weak=true,
+        ) else {
         continue
       }
       let next = skip_separators(chars, found.end)

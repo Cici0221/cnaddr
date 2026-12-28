@@ -6,6 +6,7 @@ const USAGE : String =
   #|  cnaddr [--extract] [--towns] [--json] <text>...
   #|  cnaddr [--extract] [--towns] [--json] --file <path>
   #|  cnaddr --contact [--towns] [--json] <text>... | --file <path>
+  #|  cnaddr --structure [--contact] [--towns] [--json] <text>... | --file <path>
   #|
   #|Each result is one tab-separated line:
   #|  province  city  county  [town]  adcode  detail
@@ -15,9 +16,14 @@ const USAGE : String =
   #|With --contact the name and the phone numbers come first:
   #|  name  phones  postcode  province  city  county  [town]  adcode  detail
   #|
+  #|With --structure the detail is followed by its parts:
+  #|  ...  detail  township  village  area  road  number  premise  building
+  #|  unit  floor  room  rest
+  #|
   #|options:
   #|  --extract   find every address in each text instead of one per text
   #|  --contact   split delivery details into name, phones, postcode, address
+  #|  --structure take the detail apart into road, house number, building...
   #|  --towns     also recognize townships, towns and subdistricts
   #|  --json      print each result as one JSON object with all fields
   #|  --file      read one text per line from a file
@@ -41,6 +47,29 @@ fn render(address : @cnaddr.Address, with_town~ : Bool) -> String {
 }
 
 ///|
+/// The parts of the detail as tab-separated columns.
+fn render_structure(detail : @cnaddr.Detail) -> String {
+  let column = (value : String?) => value.unwrap_or("-")
+  [
+    column(detail.township),
+    column(detail.village),
+    column(detail.area),
+    column(detail.road),
+    column(detail.number),
+    column(detail.premise),
+    column(detail.building),
+    column(detail.unit),
+    column(detail.floor),
+    column(detail.room),
+    if detail.rest == "" {
+      "-"
+    } else {
+      detail.rest
+    },
+  ].join("\t")
+}
+
+///|
 /// One tab-separated output line for delivery details.
 fn render_contact(contact : @cnaddr.Contact, with_town~ : Bool) -> String {
   let phones = if contact.phones.is_empty() {
@@ -60,6 +89,7 @@ fn render_contact(contact : @cnaddr.Contact, with_town~ : Bool) -> String {
 fn main {
   let mut extract = false
   let mut contact = false
+  let mut structure = false
   let mut json = false
   let mut with_town = false
   let mut file : String? = None
@@ -77,6 +107,10 @@ fn main {
       }
       ["--contact", .. rest] => {
         contact = true
+        continue rest
+      }
+      ["--structure", .. rest] => {
+        structure = true
         continue rest
       }
       ["--towns", .. rest] => {
@@ -106,6 +140,9 @@ fn main {
   if extract && contact {
     fail("--extract and --contact cannot be used together\n\n\{USAGE}")
   }
+  if extract && structure {
+    fail("--extract finds no detail for --structure to take apart\n\n\{USAGE}")
+  }
   if texts.is_empty() {
     println(USAGE)
     return
@@ -115,21 +152,39 @@ fn main {
   } else {
     @cnaddr.Gazetteer::standard()
   }
-  let show = (address : @cnaddr.Address) => {
-    if json {
-      println(ToJson::to_json(address).stringify())
+  // With --structure, the parts of the detail follow each result.
+  let print_with_parts = (
+    line : String,
+    value : Json,
+    address : @cnaddr.Address,
+  ) => {
+    let parts = address.structure()
+    if json && structure {
+      let both : Json = { "result": value, "structure": ToJson::to_json(parts) }
+      println(both.stringify())
+    } else if json {
+      println(value.stringify())
+    } else if structure {
+      println("\{line}\t\{render_structure(parts)}")
     } else {
-      println(render(address, with_town~))
+      println(line)
     }
+  }
+  let show = (address : @cnaddr.Address) => {
+    print_with_parts(
+      render(address, with_town~),
+      ToJson::to_json(address),
+      address,
+    )
   }
   for text in texts {
     if contact {
       let found = @cnaddr.parse_contact(text, gazetteer~)
-      if json {
-        println(ToJson::to_json(found).stringify())
-      } else {
-        println(render_contact(found, with_town~))
-      }
+      print_with_parts(
+        render_contact(found, with_town~),
+        ToJson::to_json(found),
+        found.address,
+      )
     } else if extract {
       @cnaddr.extract(text, gazetteer~).each(show)
     } else {

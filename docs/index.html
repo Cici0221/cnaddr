@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>发货前过一遍 · cnaddr</title>
+<title>把收货地址变成发货表 · cnaddr</title>
 <style>
   :root {
     --bg: #f5f5f7; --card: #ffffff; --ink: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --hair: rgb(0 0 0 / .08);
@@ -185,47 +185,124 @@
   footer { margin-top: 64px; color: var(--muted); font-size: 12px; line-height: 1.7; border-top: 1px solid var(--line); padding-top: 18px; }
   a { color: var(--blue); text-decoration: none; }
   a:hover { text-decoration: underline; }
+  /* One column, one thing at a time. */
+  main { max-width: 760px; }
+  header.top h1 { display: block; font-size: clamp(28px, 5vw, 40px); line-height: 1.2; }
+  header.top .lead { font-size: 17px; margin-top: 14px; }
+  .desk { display: block; margin-top: 28px; }
+  .slip { position: static; }
+  .private { margin: 0 0 0 auto; background: none; padding: 0; font-size: 12.5px; }
+  .settings { margin-top: 12px; }
+  .settings summary { font: 400 13px/1 var(--sans); color: var(--muted); display: inline-block; }
+  .settings summary::after { content: none; }
+  .settings[open] summary { margin-bottom: 8px; }
+  .settings .options { margin: 0; align-items: center; }
+  .settings .file { font-size: 13px; padding: 5px 12px; position: relative; }
+  #intro { margin: 36px 0 0; display: grid; grid-template-columns: 1fr auto 1.25fr; gap: 14px; align-items: center; }
+  @media (max-width: 720px) { #intro { grid-template-columns: 1fr; } #intro .arrow { transform: rotate(90deg); justify-self: center; } }
+  #intro figcaption { font: 600 12px/1 var(--sans); color: var(--muted); margin-bottom: 10px; }
+  #intro .before, #intro .after { background: var(--card); border-radius: 18px; padding: 16px 18px; box-shadow: var(--shadow); min-width: 0; }
+  #intro .before p { margin: 0 0 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  #intro .arrow { font-size: 24px; color: var(--muted); }
+  #intro table { border-collapse: collapse; font-size: 12px; width: 100%; }
+  #intro th { text-align: left; font-weight: 400; color: var(--muted); padding: 0 8px 4px 0; white-space: nowrap; }
+  #intro td { padding: 4px 8px 4px 0; border-top: 1px solid var(--hair); white-space: nowrap; }
+  #intro .after { overflow-x: auto; }
+  #intro .hint { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+  #loaded { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  #loaded[hidden] { display: none; }
+  #loaded button { margin-left: auto; color: var(--blue); }
+  main.working #intro, main.working #drop, main.working header.top .lead { display: none; }
+  main.working header.top h1 { font-size: 22px; }
+  main.working header.top h1 br { display: none; }
+  #status:empty { display: none; }
+  #status { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--hair); }
+  #status .count b { font-size: 64px; }
+  #status .actions { margin-top: 14px; }
+  #status .actions button { flex: 0 1 auto; padding: 9px 18px; font-size: 14px; }
+  #todo { margin-top: 16px; }
+  .focus { padding: 26px 28px 22px !important; }
+  .focus .ask { margin: 0; font: 600 22px/1.3 var(--display); letter-spacing: -.01em; }
+  .focus .why { margin: 6px 0 16px; color: var(--muted); font-size: 14px; }
+  .focus .item { border: 0; padding: 14px 16px; background: var(--bg); border-radius: 14px; grid-template-columns: 1fr; }
+  @media (prefers-color-scheme: dark) { .focus .item { background: #2c2c2e; } }
+  .focus .item > * { grid-column: 1; }
+  .focus .item .no { grid-row: auto; line-height: 1.4; }
+  .focus .item .said { font-size: 16px; }
+  .focus .item .said .no { display: inline; margin: 0 8px 0 0; width: auto; }
+  .focus .item .actions { margin-top: 14px; }
+  .focus .item .actions button { font-size: 14px; padding: 9px 16px; }
+  .focus .item .actions button:not(.quiet) { background: var(--blue); color: #fff; }
+  .focus .item .actions button:not(.quiet):hover { background: var(--blue-press); }
+  .finish { text-align: center; padding: 40px 28px !important; }
+  .finish h3 { margin: 0 0 6px; font: 600 26px/1.2 var(--display); }
+  .finish p { margin: 0 0 20px; color: var(--muted); }
+  .finish button { font-size: 16px; padding: 12px 26px; }
+  details#extras { margin-top: 72px; }
+  details#extras > summary { font-size: 17px; color: var(--muted); }
+  details#extras > summary small { font-size: 13px; }
+  .tools { margin-top: 18px; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
 <div class="strip" aria-hidden="true"></div>
-<main>
+<main id="main">
   <header class="top">
-    <h1>发货前过一遍<em>CNADDR</em></h1>
-    <p class="lead">把接龙、聊天记录、表格里复制来的姓名、电话和地址贴进来，逐条处理到“0 条待处理”，再导出一张省、市、区分好列的发货表。</p>
-    <span class="private">只在你的浏览器里运行，不上传任何内容</span>
+    <h1>把乱七八糟的收货地址，<br>变成能直接发货的表格</h1>
+    <p class="lead">粘贴进来，有问题的地方一条一条问你，问完下载表格。</p>
   </header>
+
+  <figure id="intro" aria-label="示意：贴进来的文字变成表格">
+    <div class="before">
+      <figcaption>你贴进来的</figcaption>
+      <p>李梅，139-1234-5678，上海徐汇区虹漕路461号</p>
+      <p>张伟 13512340001 重庆市开县人民路12号</p>
+      <p>赵磊 13712345678 朝阳区建国路89号</p>
+    </div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="after">
+      <figcaption>你拿到的</figcaption>
+      <table>
+        <tr><th>收件人</th><th>电话</th><th>省</th><th>市</th><th>区</th><th>详细地址</th></tr>
+        <tr><td>李梅</td><td>13912345678</td><td>上海市</td><td>上海市</td><td>徐汇区</td><td>虹漕路461号</td></tr>
+        <tr><td>张伟</td><td>13512340001</td><td>重庆市</td><td>重庆市</td><td><mark>开州区</mark></td><td>人民路12号</td></tr>
+        <tr><td>赵磊</td><td>13712345678</td><td><mark>北京市</mark></td><td>北京市</td><td>朝阳区</td><td>建国路89号</td></tr>
+      </table>
+      <p class="hint">开县 2016 年改成了开州区，会替你换掉。好几个城市都有朝阳区，会问你是哪一个。</p>
+    </div>
+  </figure>
 
   <div class="desk">
     <section class="slip">
-      <p class="step"><i>1</i>贴进来</p>
       <div class="drop" id="drop">
-        <textarea id="batch" rows="9" spellcheck="false" aria-label="收货信息，每行一条" placeholder="每行一条，顺序随意，例如：&#10;王建国 13800138000 杭州市西湖区文三路478号&#10;&#10;也可以把 .txt 文件拖到这里。&#10;表格里的内容，选中那几列复制后粘贴。"></textarea>
-        <div class="options">
-          <label><input type="checkbox" id="batch-contacts" checked> 每行带着姓名和电话</label>
-          <label><input type="checkbox" id="batch-towns" checked> 识别乡镇街道</label>
-        </div>
+        <textarea id="batch" rows="7" spellcheck="false" aria-label="收货信息，每行一条" placeholder="在这里粘贴收货信息，每行一个人。&#10;姓名、电话、地址谁先谁后都行。"></textarea>
         <div class="actions">
-          <button type="button" class="primary" id="batch-run">开始检查</button>
-          <button type="button" id="orders-sample">用一份示例试试</button>
-          <label class="file">选择文件<input type="file" id="batch-file" accept=".txt,text/plain"></label>
+          <button type="button" class="primary" id="batch-run">开始</button>
+          <button type="button" id="orders-sample">没有现成的？用示例看看</button>
+          <span class="private">只在你的浏览器里运行，不上传</span>
         </div>
+        <details class="settings">
+          <summary>更多选项</summary>
+          <div class="options">
+            <label><input type="checkbox" id="batch-contacts" checked> 每行带着姓名和电话</label>
+            <label><input type="checkbox" id="batch-towns" checked> 识别乡镇街道</label>
+            <label class="file">从 .txt 文件读取<input type="file" id="batch-file" accept=".txt,text/plain"></label>
+          </div>
+        </details>
+      </div>
+      <div id="loaded" hidden>
+        <span id="loaded-text"></span>
+        <button type="button" class="quiet" id="again">重新粘贴</button>
       </div>
       <div id="status" aria-live="polite"></div>
     </section>
 
-    <section id="todo" aria-live="polite">
-      <div class="guide">
-        <ol>
-          <li><div><strong>贴进来</strong>左边贴上收货信息，一行一个人，姓名、电话、地址谁先谁后都行。</div></li>
-          <li><div><strong>逐条处理</strong>寄不出去的行会列在这里：重名的区点一下是哪个城市，撤销了的旧地名一键换新，电话少一位的当场改，录了两次的只留一条。</div></li>
-          <li><div><strong>导出发货表</strong>数字减到 0，导出收件人、电话、省、市、区县、详细地址各占一列的表格。</div></li>
-        </ol>
-      </div>
-    </section>
+    <section id="todo" aria-live="polite"></section>
   </div>
 
+  <details id="extras">
+    <summary>其他小工具<small>查单条地址、查旧的区划代码、看一批地址的分布</small></summary>
   <div class="tools">
     <details id="more">
       <summary>顺便看看<small>这批地址的分布、用得最多的旧地名、仓库放哪里最近</small></summary>
@@ -256,6 +333,7 @@
       <div id="code-result"></div>
     </section>
   </div>
+  </details>
 
   <footer>
     <a href="https://github.com/Cici0221/cnaddr">cnaddr</a> 是用 MoonBit 写的开源库，编译成 JavaScript 后在本页运行。
@@ -547,8 +625,21 @@ function fail(message, target = "report") {
 
 // The lines being worked on, blank where one was removed so that the
 // others keep their numbers, and what the user said needs no change.
-const parcels = { lines: [], accepted: new Set() };
+const parcels = { lines: [], accepted: new Set(), all: false };
 const SHOWN = 20;
+// What each issue asks of the person, in plain words.
+const asks = {
+  "未识别": "这一行没看出是哪里的地址",
+  "电话可疑": "这个电话好像少了或多了一位",
+  "缺电话": "这一行没找到电话",
+  "缺姓名": "这一行没找到收件人姓名",
+  "有没用上的数字": "这一行还有数字没用上",
+  "有歧义": "好几个城市都有这个区，是哪一个？",
+  "缺区县": "只写到了市，没写是哪个区县",
+  "缺详细地址": "没有路名和门牌号",
+  "旧地名": "用的是已经撤销的旧地名",
+};
+
 const kinds = [
   ["未识别", "没有认出省市区，快递单上会缺地区。补上省市区，或者删掉不是地址的行。", "stop"],
   ["电话可疑", "有一串像手机号的数字，但位数不对，多半是少抄或多抄了一位。", "stop"],
@@ -649,24 +740,31 @@ function todoSection(label, note, severity, entries) {
   return section;
 }
 
+// One question on the screen at a time.
+function focusCard(ask, why, body) {
+  return el("div", { class: "card focus" }, el("h3", { class: "ask" }, ask), el("p", { class: "why" }, why), body);
+}
+
+function duplicateItem(group) {
+  const box = el("div", { class: "item" });
+  for (const entry of group) {
+    box.append(el("div", { class: "said" }, el("span", { class: "no" }, lineNo(entry.line)), entry.text));
+  }
+  box.append(el("div", { class: "actions" },
+    button("是重复，只留第一条", () => {
+      for (const entry of group.slice(1)) parcels.lines[entry.line - 1] = "";
+      showTodo();
+    }),
+    button("不是，都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
+  return box;
+}
+
 function duplicateSection(groups) {
   const section = el("div", { class: "card sev-dup" }, sectionHead("像是同一单录了两次", groups.length, "组",
     $("batch-contacts").checked
       ? "同一个电话（没有电话时看姓名）、同一个地址出现了不止一次，写法不同也算。确认是重复就只留一条，确实要发两份就都留着。"
       : "同一个地址出现了不止一次，写法不同也算。确认是重复就只留一条，确实要发两份就都留着。"));
-  for (const group of groups.slice(0, SHOWN)) {
-    const box = el("div", { class: "item" });
-    for (const entry of group) {
-      box.append(el("div", { class: "said" }, el("span", { class: "no" }, lineNo(entry.line)), entry.text));
-    }
-    box.append(el("div", { class: "actions" },
-      button("只留第一条", () => {
-        for (const entry of group.slice(1)) parcels.lines[entry.line - 1] = "";
-        showTodo();
-      }),
-      button("都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
-    section.append(box);
-  }
+  for (const group of groups.slice(0, SHOWN)) section.append(duplicateItem(group));
   if (groups.length > SHOWN) {
     section.append(el("div", { class: "item empty" }, `还有 ${number(groups.length - SHOWN)} 组，处理完上面的会接着出现。`));
   }
@@ -696,36 +794,49 @@ function showTodo() {
   for (const entry of data.todo) entry.issues.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const sections = [];
   const open = new Set();
+  let first = null;
   for (const [label, note, severity] of kinds) {
     const entries = data.todo.filter((entry) => openIssues(entry)[0] === label);
     for (const entry of entries) open.add(entry.line);
-    if (entries.length) sections.push(todoSection(label, note, severity, entries));
+    if (!entries.length) continue;
+    first ??= () => focusCard(asks[label], note, todoItem(entries[0], label));
+    sections.push(todoSection(label, note, severity, entries));
   }
   const groups = data.duplicates.filter((group) => !parcels.accepted.has(groupKey(group)));
   for (const group of groups) for (const entry of group) open.add(entry.line);
-  if (groups.length) sections.unshift(duplicateSection(groups));
+  if (groups.length) {
+    first = () => focusCard("这几条像是同一单，录了两次？",
+      "电话和地址都一样，只是写法不同。重复的只留一条，确实要发两份就都留着。", duplicateItem(groups[0]));
+    sections.unshift(duplicateSection(groups));
+  }
 
   const left = open.size;
   const ready = data.total - left;
+  const save = (kind) => button("下载发货表", () => saveFile(shipping_csv([...parcels.accepted].join("\n")), "发货表.csv"), kind);
+  $("main").classList.add("working");
+  $("loaded").hidden = false;
+  $("loaded-text").textContent = `读入了 ${number(data.total)} 条`;
   const count = el("div", { class: left ? "count" : "count done" }, el("b", {}, number(left)),
-    el("span", {}, "条待处理", el("small", {}, `共 ${number(data.total)} 条，${number(ready)} 条没问题`)));
-  if (!left) count.append(el("div", { class: "stamp" }, "可以导出"));
+    el("span", {}, left ? "条要你看一眼" : "条待处理", el("small", {}, `共 ${number(data.total)} 条，${number(ready)} 条没问题`)));
+  if (!left) count.append(el("div", { class: "stamp" }, "都处理好了"));
   const progress = el("div", { class: "progress", role: "progressbar", "aria-valuemin": "0",
     "aria-valuemax": String(data.total), "aria-valuenow": String(ready) },
     el("div", { style: `flex-grow:${ready}` }), el("div", { style: `flex-grow:${left}` }));
-  const save = button(left ? "先导出发货表（CSV）" : "导出发货表（CSV）",
-    () => saveFile(shipping_csv([...parcels.accepted].join("\n")), "发货表.csv"), left ? "" : "primary");
-  const exportBar = el("div", { class: "actions" }, save,
-    el("span", { class: "empty" }, left
-      ? "收件人、电话、省、市、区县、详细地址各一列；还没处理的问题写在“备注”列，最后一列是原文。"
-      : "收件人、电话、省、市、区县、详细地址各一列，最后一列是原文，方便核对。"));
-  $("status").replaceChildren(el("p", { class: "step" }, el("i", {}, "2"), "逐条处理"), count, progress,
-    el("p", { class: "step" }, el("i", {}, "3"), "导出"), exportBar);
-  if (!sections.length) {
-    sections.push(el("div", { class: "guide" }, el("ol", {}, el("li", {}, el("div", {}, el("strong", {}, "没有待处理的了"),
-      `共 ${number(data.total)} 条。点左边的按钮导出发货表，把各列贴进快递批量下单的模板里。`)))));
+  const status = [count, progress];
+  if (left) {
+    status.push(el("div", { class: "actions" },
+      button(parcels.all ? "一条一条来" : "全部列出来", () => { parcels.all = !parcels.all; showTodo(); }, "quiet"),
+      save("quiet")));
   }
-  target.append(...sections);
+  $("status").replaceChildren(...status);
+  if (!left) {
+    target.append(el("div", { class: "card finish" }, el("h3", {}, "可以发货了"),
+      el("p", {}, "表格里收件人、电话、省、市、区县、详细地址各占一列，最后一列是原文，方便核对。"), save("primary")));
+  } else if (parcels.all) {
+    target.append(...sections);
+  } else {
+    target.append(first());
+  }
 }
 
 // What is in the box no longer matches the list: the list goes, so that
@@ -734,6 +845,8 @@ function forgetParcels(note = "") {
   clearTimeout(parcels.writing);
   parcels.lines = [];
   parcels.accepted = new Set();
+  $("main").classList.remove("working");
+  $("loaded").hidden = true;
   $("status").replaceChildren();
   $("todo").replaceChildren(...(note ? [el("div", { class: "guide" }, note)] : []));
 }
@@ -786,6 +899,7 @@ async function loadSample() {
     forgetParcels();
     $("batch").value = await response.text();
     $("batch-contacts").checked = false;
+    $("extras").open = true;
     $("more").open = true;
     runBatch();
   } catch (error) {
@@ -822,6 +936,9 @@ $("batch-sample").addEventListener("click", loadSample);
 for (const id of ["batch-contacts", "batch-towns"]) {
   $(id).addEventListener("input", () => { if (parcels.lines.length) showTodo(); });
 }
+$("again").addEventListener("click", () => { forgetParcels(); $("batch").focus(); });
+// Pasting is the whole of the first step; no second click is asked for.
+$("batch").addEventListener("paste", () => setTimeout(() => { if ($("batch").value.includes("\n")) startCheck(); }, 0));
 $("batch").addEventListener("input", () => {
   if (parcels.lines.length) forgetParcels("内容改过了，点“开始检查”重新过一遍。");
 });

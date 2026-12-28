@@ -18,6 +18,32 @@ fn optional_region(region : @cnaddr.Region?) -> Json {
 }
 
 ///|
+/// The parts of the detail that were recognized, in reading order, each
+/// with the label the demo page shows for it.
+fn structure_json(detail : @cnaddr.Detail) -> Json {
+  let parts : Array[Json] = []
+  let add = (label : String, value : String?) => {
+    if value is Some(text) {
+      parts.push({ "label": label, "text": text })
+    }
+  }
+  add("乡镇街道", detail.township)
+  add("村或社区", detail.village)
+  add("片区", detail.area)
+  add("道路", detail.road)
+  add("门牌号", detail.number)
+  add("小区或楼宇", detail.premise)
+  add("楼栋", detail.building)
+  add("单元", detail.unit)
+  add("楼层", detail.floor)
+  add("房间", detail.room)
+  if detail.rest != "" {
+    add("未归类", Some(detail.rest))
+  }
+  ToJson::to_json(parts)
+}
+
+///|
 fn address_json(address : @cnaddr.Address) -> Json {
   let mentions : Array[Json] = address.mentions.map(m => {
     let former : Json = match m.former {
@@ -35,6 +61,7 @@ fn address_json(address : @cnaddr.Address) -> Json {
     "town": optional_region(address.town),
     "region": optional_region(address.region()),
     "detail": address.detail,
+    "structure": structure_json(address.structure()),
     "formatted": address.format(),
     "mentions": mentions,
     "alternatives": alternatives,

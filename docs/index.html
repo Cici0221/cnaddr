@@ -39,6 +39,9 @@
     background: transparent; border: 1px solid var(--line); border-radius: 999px;
   }
   .chips button:hover { color: var(--accent); border-color: var(--accent); }
+  .parts { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  .parts span { border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; }
+  .parts small { color: var(--muted, #888); margin-right: 6px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-top: 14px; }
   .path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 19px; font-weight: 600; }
   .path .sep { color: var(--line); font-weight: 400; }
@@ -91,6 +94,7 @@ const examples = [
   ["路名不是城市", "静安寺南京西路1717号", ""],
   ["乡镇定区县", "桥西区明德南街街道人民路1号", ""],
   ["跨省的旧地址", "四川省万县市开县汉丰镇", ""],
+  ["拆开详细地址", "北京市海淀区北四环西路66号中国技术交易大厦B座1728", ""],
   ["多个地址", "从杭州市西湖区转塘街道寄到成都市武侯区桂溪街道，再转上海闸北区", "every"],
   ["收货信息", "张三 138-0013-8000 浙江省杭州市西湖区文三路1号 310012", "contact"],
   ["带标签的收货信息", "收货人：李雷\n手机号码：13912345678\n所在地区：广东省深圳市南山区\n详细地址：科技园南区1栋", "contact"],
@@ -145,6 +149,13 @@ function card(text, address, contact = null) {
   }
   if (address.detail) {
     facts.append(el("dt", {}, "详细地址"), el("dd", {}, address.detail));
+  }
+  if (address.structure.some((part) => part.label !== "未归类")) {
+    const parts = el("dd", { class: "parts" });
+    for (const part of address.structure) {
+      parts.append(el("span", {}, el("small", {}, part.label), part.text));
+    }
+    facts.append(el("dt", {}, "拆开来看"), parts);
   }
   const box = el("div", { class: "card" }, path, facts);
   for (const mention of address.mentions) {

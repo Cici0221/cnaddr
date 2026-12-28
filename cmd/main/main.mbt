@@ -7,6 +7,8 @@ const USAGE : String =
   #|  cnaddr [--extract] [--towns] [--json] --file <path>
   #|  cnaddr --contact [--towns] [--json] <text>... | --file <path>
   #|  cnaddr --structure [--contact] [--towns] [--json] <text>... | --file <path>
+  #|  cnaddr --report [--contact] [--towns] --file <path>
+  #|  cnaddr --csv [--contact] [--towns] --file <path>
   #|
   #|Each result is one tab-separated line:
   #|  province  city  county  [town]  adcode  detail
@@ -24,6 +26,9 @@ const USAGE : String =
   #|  --extract   find every address in each text instead of one per text
   #|  --contact   split delivery details into name, phones, postcode, address
   #|  --structure take the detail apart into road, house number, building...
+  #|  --report    read all texts as one batch and print what stands out:
+  #|              issues, duplicates, where the addresses are
+  #|  --csv       print the batch as a CSV table, one row per text
   #|  --towns     also recognize townships, towns and subdistricts
   #|  --json      print each result as one JSON object with all fields
   #|  --file      read one text per line from a file
@@ -90,6 +95,8 @@ fn main {
   let mut extract = false
   let mut contact = false
   let mut structure = false
+  let mut report = false
+  let mut csv = false
   let mut json = false
   let mut with_town = false
   let mut file : String? = None
@@ -107,6 +114,14 @@ fn main {
       }
       ["--contact", .. rest] => {
         contact = true
+        continue rest
+      }
+      ["--report", .. rest] => {
+        report = true
+        continue rest
+      }
+      ["--csv", .. rest] => {
+        csv = true
         continue rest
       }
       ["--structure", .. rest] => {
@@ -151,6 +166,22 @@ fn main {
     @towns.gazetteer()
   } else {
     @cnaddr.Gazetteer::standard()
+  }
+  if report || csv {
+    if extract || json || structure || (report && csv) {
+      fail(
+        "--report and --csv are used alone or with --contact and --towns\n\n\{USAGE}",
+      )
+    }
+    let batch = @cnaddr.Batch::read(texts, contacts=contact, gazetteer~)
+    println(
+      if csv {
+        batch.to_csv().trim_end(chars="\n").to_owned()
+      } else {
+        render_report(batch)
+      },
+    )
+    return
   }
   // With --structure, the parts of the detail follow each result.
   let print_with_parts = (

@@ -559,6 +559,22 @@ fn Draft::accept(
 const MAX_GAP : Int32 = 8
 
 ///|
+/// The end of an official name in force, written at `at`, of `current` or
+/// of a region above it.
+fn current_name_end(source : Source, at : Int32, current : Region) -> Int32? {
+  for found in name_trie.matches_at(source.chars, at) {
+    for entry in found.entries {
+      if entry.former is None &&
+        entry.trust is Always &&
+        current.belongs_to(entry.region) {
+        return Some(found.end)
+      }
+    }
+  }
+  None
+}
+
+///|
 /// The nearest name within `MAX_GAP` characters after `start` that can
 /// follow `current`, with the index where it starts. The search stops at a
 /// name that belongs to a different address.
@@ -568,7 +584,15 @@ fn reading_after_gap(
   current : Region,
 ) -> (Int32, Reading)? {
   let last = (start + MAX_GAP).min(source.chars.length() - 1)
-  for i in (start + 1)..<=last {
+  let mut i = start + 1
+  while i <= last {
+    // The address said again further on, as a company name often does
+    // ("惠州市龙华镇沙迳惠州市骏力实业"), is not a step down, even when a
+    // county once had the same name as its city.
+    if current_name_end(source, i, current) is Some(end) {
+      i = end
+      continue
+    }
     if best_reading(source, i, Some(current), after_gap=true) is Some(reading) {
       return Some((i, reading))
     }
@@ -579,6 +603,7 @@ fn reading_after_gap(
       !current.belongs_to(other.choice.region) {
       return None
     }
+    i += 1
   }
   None
 }

@@ -54,6 +54,22 @@ pub fn Address::region(Self) -> Region?
 pub fn Address::structure(Self) -> Detail
 pub fn Address::uses_former_name(Self) -> Bool
 
+pub struct Batch {
+  entries : Array[Entry]
+}
+pub fn Batch::clean(Self) -> Array[Entry]
+pub fn Batch::count(Self, Issue) -> Int32
+pub fn Batch::hub(Self) -> Hub?
+pub fn Batch::oldest_name(Self) -> (Entry, FormerName)?
+pub fn Batch::read(Array[String], contacts? : Bool, hints? : Map[String, String], gazetteer? : Gazetteer) -> Self
+pub fn Batch::repeats(Self) -> Int32
+pub fn Batch::same_place(Self) -> Array[Array[Entry]]
+pub fn Batch::shared_phones(Self) -> Array[(String, Array[Entry])]
+pub fn Batch::tally(Self, Level) -> Array[(Region, Int32)]
+pub fn Batch::to_csv(Self) -> String
+pub fn Batch::with_issue(Self, Issue) -> Array[Entry]
+pub fn Batch::zones(Self) -> Array[(String, Int32)]
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub struct Contact {
   name : String?
@@ -80,6 +96,14 @@ pub struct Detail {
 pub fn Detail::is_empty(Self) -> Bool
 
 #derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Entry {
+  line : Int32
+  text : String
+  contact : Contact
+  issues : Array[Issue]
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
 pub struct FormerName {
   name : String
   adcode : String
@@ -93,6 +117,25 @@ pub fn Gazetteer::lookup(Self, StringView) -> Region?
 pub fn Gazetteer::places_in(Self, Region) -> Array[Region]
 pub fn Gazetteer::standard() -> Self
 pub fn Gazetteer::with_places(Self, Array[Place]) -> Self raise PlaceError
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Hub {
+  city : Region
+  mean_km : Double
+  farthest : Entry
+  farthest_km : Double
+  placed : Int32
+}
+
+#derive(Eq, Hash, @debug.Debug, @json.ToJson)
+pub(all) enum Issue {
+  Unrecognized
+  Ambiguous
+  FormerName
+  NoCounty
+  NoDetail
+}
+pub fn Issue::label(Self) -> String
 
 #derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)
 pub(all) enum Level {
@@ -126,10 +169,13 @@ pub struct Region {
 }
 pub fn Region::belongs_to(Self, Self) -> Bool
 pub fn Region::children(Self) -> Array[Self]
+pub fn Region::distance_to(Self, Self) -> Double?
 pub fn Region::former_names(Self) -> Array[FormerName]
 pub fn Region::full_name(Self) -> String
+pub fn Region::location(Self) -> (Double, Double)?
 pub fn Region::parent(Self) -> Self?
 pub fn Region::path(Self) -> Array[Self]
+pub fn Region::zone(Self) -> String
 
 // Type aliases
 

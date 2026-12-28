@@ -258,3 +258,15 @@ test "every retired code on record leads to a region in force" {
     ),
   )
 }
+
+///|
+test "a name in force is not an old name because its code once changed" {
+  let address = @cnaddr.parse(
+    "新疆维吾尔自治区伊犁哈萨克自治州伊宁市人民路1号",
+  )
+  inspect(address.uses_former_name(), content="false")
+  inspect(
+    address.format(),
+    content="新疆维吾尔自治区伊犁哈萨克自治州伊宁市人民路1号",
+  )
+}

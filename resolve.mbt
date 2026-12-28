@@ -437,6 +437,18 @@ fn former_prefecture(
   current : Region,
 ) -> Repeat? {
   for found in name_trie.matches_at(source.chars, start) {
+    // 伊犁哈萨克自治州 changed its code in 1984 and kept its name; written
+    // today it is the prefecture in force, not the record of the old code.
+    // (巢湖市 is different: the prefecture is gone, and the name now
+    // belongs to a county-level city.)
+    let in_force = found.entries.any(entry => {
+      entry.former is None &&
+      entry.region.level is City &&
+      entry.region.belongs_to(current)
+    })
+    if in_force {
+      continue
+    }
     for entry in found.entries {
       guard entry.former is Some(former) &&
         level_of_adcode(former.adcode) is City else {

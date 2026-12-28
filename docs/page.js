@@ -297,8 +297,10 @@ const kinds = [
   ["要补运费", "按你定的规则，这个省要补运费。发货表的备注里会一直写着“要补运费”，方便你按它收钱。", "check"],
 ];
 const keyOf = (label, text) => `${label}|${text}`;
-// The answer holds for these lines, however their text is corrected later.
-const groupKey = (group) => "同一单|" + group.map((entry) => entry.line).sort((a, b) => a - b).join(",");
+// The answer holds for these lines while they name the same person and place.
+// And only for what they say now: lines edited into another parcel are asked about again.
+const groupKey = (group) => "同一单|" + [...group].sort((a, b) => a.line - b.line)
+  .map((entry) => `${entry.line}:${entry.phone}:${entry.result}`).join(",");
 
 function button(label, action, kind = "") {
   const node = el("button", { type: "button", class: kind }, label);
@@ -510,22 +512,24 @@ function duplicateItem(group) {
     parcels.shared.delete(entry.line);
     parcels.lines[entry.line - 1] = "";
   };
-  const merge = () => {
-    const total = copiesOf(group);
+  // Whatever the lines that go said and the kept line does not say is
+  // carried over: other people, words before the address, other phones.
+  const fold = (total) => {
     const kept = sharedOf(keeper);
     const others = new Set(kept.names);
     const notes = new Set(kept.notes);
     for (const entry of dropped) {
       const had = sharedOf(entry);
       for (const name of [entry.name, ...had.names]) if (name && name !== keeper.name) others.add(name);
-      // What the other line said before its address would go with the line.
       for (const note of [entry.leftover, ...had.notes]) if (note && note !== keeper.leftover) notes.add(note);
+      for (const phone of entry.phones) if (!keeper.phones.includes(phone)) notes.add(`另一个电话${phone}`);
       remove(entry);
     }
-    parcels.copies.set(keeper.line, total);
+    if (total > 1) parcels.copies.set(keeper.line, total); else parcels.copies.delete(keeper.line);
     if (others.size || notes.size) parcels.shared.set(keeper.line, { names: [...others], notes: [...notes] });
     showTodo();
   };
+  const merge = () => fold(copiesOf(group));
   for (const entry of group) {
     const count = parcels.copies.get(entry.line) ?? 1;
     const had = sharedOf(entry);
@@ -537,7 +541,7 @@ function duplicateItem(group) {
   box.append(el("div", { class: "actions" },
     button(`合成一个包裹（${copiesOf(group)} 份）`, merge),
     // Keeping one line throws the others away, which is only right when they say the same.
-    ...(several || holdsMore ? [] : [button("是重复，只留第一条", () => { for (const entry of group.slice(1)) remove(entry); showTodo(); })]),
+    ...(several || holdsMore ? [] : [button("是重复，只留一条", () => fold(1))]),
     button(several ? "分开发" : "不是，都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
   return box;
 }
@@ -629,7 +633,7 @@ function showTodo() {
     target.append(el("div", { class: "card finish" }, el("h3", {}, "可以发货了"),
       el("p", {}, "表格里收件人、电话、省、市、区县、详细地址、份数各占一列，最后一列是原文，方便核对。"),
       el("div", { class: "actions" }, save("primary", 0), save("", 1), save("quiet", 2)),
-      el("p", { class: "fine" }, "“快递100 批量寄件模板”是照快递100 官网公开的模板排的列，应该可以在它的批量寄件页上传，但我们还没有实际传过。写在地址前面的话（比如“放门卫”）在两份表格里都放进了备注。")));
+      el("p", { class: "fine" }, "“快递100 批量寄件模板”是照快递100 官网公开的模板排的列。它的批量寄件页要登录后才收文件，所以我们没有实际传过；页面上写着只要表里有收件人地址、姓名、联系方式就能导入。写在地址前面的话（比如“放门卫”）在两份表格里都放进了备注。")));
   } else if (parcels.all) {
     target.append(...sections);
   } else {

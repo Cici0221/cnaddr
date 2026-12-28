@@ -93,6 +93,7 @@ fn todo_json(batch : @cnaddr.Batch, entry : @cnaddr.Entry) -> Json {
     "choices": ToJson::to_json(choices),
     "modern": batch.modern(entry).map(fix => fix.line).unwrap_or(""),
     "leftover": entry.leftover(),
+    "phones": ToJson::to_json(contact.phones),
   }
 }
 

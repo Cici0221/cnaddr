@@ -420,14 +420,6 @@ test "numbers that cannot be called are suspicious" {
 }
 
 ///|
-test "a fix is not offered when it would move a place name into a note" {
-  let (batch, entry) = one(
-    "重庆火锅底料 张三 13800138000 重庆市开县建国路89号",
-  )
-  inspect(batch.modern(entry) is None, content="true")
-}
-
-///|
 test "parcels to different buildings written first are not the same" {
   let a = "杭州市西湖区文三路1号"
   let groups = (lines : Array[String], contacts : Bool) => {
@@ -452,4 +444,155 @@ test "parcels to different buildings written first are not the same" {
     content="0",
   )
   inspect(groups(["A座 \{a}", "a座 \{a}"], false), content="1")
+}
+
+///|
+test "a place name in a note does not start the address" {
+  let read = (text : String) => {
+    let contact = @cnaddr.parse_contact(text)
+    "\{contact.before} | \{contact.address.format()}"
+  }
+  inspect(
+    read("重庆火锅底料 张三 13800138000 重庆市开县建国路89号"),
+    content="重庆火锅底料 | 重庆市开州区建国路89号",
+  )
+  inspect(
+    read("开县客户 张三 13800138000 开县建国路89号"),
+    content="开县客户 | 重庆市开州区建国路89号",
+  )
+  // An address in two parts stays one address.
+  inspect(
+    read("南京市湖南路1号 张三 13800138000 鼓楼区"),
+    content=" | 江苏省南京市鼓楼区湖南路1号",
+  )
+  inspect(
+    read(
+      "所在地区：广东省深圳市南山区 收货人：李雷 详细地址：科技园南区1栋",
+    ),
+    content=" | 广东省深圳市南山区科技园南区1栋",
+  )
+  // Of two addresses in one text the first is still the one that is read.
+  inspect(
+    read(
+      "山东省青岛市东海西路17号海信大厦22楼；广东省佛山市顺德区容港路8号",
+    ),
+    content=" | 山东省青岛市东海西路17号海信大厦22楼广东省佛山市顺德区容港路8号",
+  )
+  // Now that the address is read right, the old name can be replaced.
+  let (batch, entry) = one(
+    "重庆火锅底料 张三 13800138000 重庆市开县建国路89号",
+  )
+  inspect(
+    batch.modern(entry).map(fix => fix.line).unwrap_or("-"),
+    content="重庆火锅底料 张三 13800138000 重庆市开州区建国路89号",
+  )
+}
+
+///|
+test "a note before the address does not make it another parcel" {
+  let a = "杭州市西湖区文三路1号"
+  let groups = (lines : Array[String]) => {
+    @cnaddr.Batch::read(lines, contacts=true).duplicates().length()
+  }
+  inspect(
+    groups(["张三 13800138000 \{a}", "放门卫 张三 13800138000 \{a}"]),
+    content="1",
+  )
+  inspect(
+    groups([
+      "急件 张三 13800138000 \{a}",
+      "放门卫 张三 13800138000 \{a}",
+    ]),
+    content="1",
+  )
+  inspect(
+    groups(["张三 13800138000 \{a}", "三号楼 张三 13800138000 \{a}"]),
+    content="0",
+  )
+}
+
+///|
+test "an address written in parts is not cut at a later part" {
+  let read = (text : String) => {
+    let contact = @cnaddr.parse_contact("张三 13800138000 \{text}")
+    "\{contact.before} | \{contact.address.format()}"
+  }
+  inspect(
+    read("上海市 淮海中路333号瑞安广场2509室"),
+    content=" | 上海市淮海中路333号瑞安广场2509室",
+  )
+  inspect(
+    read("徐州市 新城区 元和路1号"),
+    content=" | 江苏省徐州市新城区元和路1号",
+  )
+  inspect(
+    read("东莞市 东城区 科技园8号"),
+    content=" | 广东省东莞市东城区科技园8号",
+  )
+  inspect(
+    read("昆山市 前进路 昆山市政府"),
+    content=" | 江苏省苏州市昆山市前进路昆山市政府",
+  )
+  inspect(
+    read("北京 北京市 朝阳区 建国路89号"),
+    content=" | 北京市朝阳区建国路89号",
+  )
+  inspect(
+    read("广东 深圳 南山区 科技园"),
+    content=" | 广东省深圳市南山区科技园",
+  )
+}
+
+///|
+test "service numbers with an extension, and list numbers" {
+  let issues = (text : String) => one(text).1.issues.map(issue => issue.label())
+  let a = "杭州市西湖区文三路2号"
+  json_inspect(
+    issues("收货人：张三 电话：400-888-8888转1 地址：\{a}"),
+    content=[],
+  )
+  json_inspect(issues("张三 008613800138000 \{a}"), content=[])
+  let (_, entry) = one("3、张三 13800138000 \{a}")
+  inspect(entry.contact.name.unwrap_or("-"), content="张三")
+  inspect(entry.leftover(), content="")
+  inspect(
+    one("1.5米长的货 张三 13800138000 \{a}").1.text.has_prefix("1.5"),
+    content="true",
+  )
+}
+
+///|
+test "a fix finds the address behind a note with the same name" {
+  let (batch, entry) = one(
+    "开县客户 张三 13800138000 开县建国路89号",
+  )
+  inspect(
+    batch.modern(entry).map(fix => fix.line).unwrap_or("-"),
+    content="开县客户 张三 13800138000 重庆市开州区建国路89号",
+  )
+  let (batch, entry) = one(
+    "朝阳区客户 张三 13800138000 朝阳区建国路89号",
+  )
+  inspect(
+    batch.choices(entry).get(0).map(fix => fix.line).unwrap_or("-"),
+    content="朝阳区客户 张三 13800138000 北京市朝阳区建国路89号",
+  )
+}
+
+///|
+test "only words to the courier are ignored when comparing parcels" {
+  let a = "杭州市西湖区文三路1号"
+  let groups = (first : String, second : String) => {
+    @cnaddr.Batch::read(
+      ["\{first} 张三 13800138000 \{a}", "\{second} 张三 13800138000 \{a}"],
+      contacts=true,
+    )
+    .duplicates()
+    .length()
+  }
+  inspect(groups("放门卫", "急件"), content="1")
+  inspect(groups("送货上楼", "放快递柜"), content="1")
+  inspect(groups("东门", "西门"), content="0")
+  inspect(groups("财务部", "人事部"), content="0")
+  inspect(groups("苹果", "香蕉"), content="0")
 }

@@ -156,6 +156,27 @@ pub fn Batch::read(
 }
 
 ///|
+/// The line without the number a list gives it, as "3、" or "12." in a
+/// list people add their names to. What follows must not be a digit, so
+/// that "1.5米" stays.
+fn without_numbering(text : String) -> String {
+  let chars = text.to_array()
+  let mut digits = 0
+  while digits < chars.length() && is_ascii_digit(to_half_width(chars[digits])) {
+    digits += 1
+  }
+  if digits == 0 || digits > 3 {
+    return text
+  }
+  match (chars.get(digits), chars.get(digits + 1)) {
+    (Some('、' | '.' | '．' | ')' | '）'), Some(next)) if !is_ascii_digit(
+        to_half_width(next),
+      ) => text_of(chars[digits + 1:]).trim().to_owned()
+    _ => text
+  }
+}
+
+///|
 /// Reads one line; `None` for a blank one.
 fn read_entry(
   number : Int32,
@@ -166,7 +187,8 @@ fn read_entry(
 ) -> Entry? {
   // A byte order mark or a zero-width space is not part of an address.
   let visible = String::from_iter(line.iter().filter(c => !is_invisible(c)))
-  let text = visible.trim().to_owned()
+  let trimmed = visible.trim().to_owned()
+  let text = if contacts { without_numbering(trimmed) } else { trimmed }
   if text == "" {
     return None
   }

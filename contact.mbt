@@ -379,15 +379,171 @@ pub fn parse_contact(
       address_parts.push(part.chars)
     }
   }
-  let written = join_parts(address_parts)
-  let address = parse(written, hints~, gazetteer~)
+  let (before, address) = read_address(address_parts, hints, gazetteer)
   {
     name: name_at.map(i => String::from_iter(trim_name(parts[i].chars).iter())),
     phones,
     postcode: postcode_at.map(i => String::from_iter(parts[i].matched().iter())),
-    before: text_before(written, address),
+    before,
     address,
   }
+}
+
+///|
+/// How well a run of parts reads as an address: how specific the region
+/// is, how many different regions were named, and how little stands
+/// between the names. In "重庆火锅底料" + "重庆市开县建国路89号" the second
+/// part alone names as much as both together, with nothing in between.
+priv struct Fit {
+  level : Level
+  regions : Int32
+  gap : Int32
+  /// How much is left as the detail. In "开县客户" + "开县建国路89号" the
+  /// first part would leave 客户 in it.
+  rest : Int32
+  adcode : String
+}
+
+///|
+fn Fit::of(address : Address) -> Fit? {
+  guard address.region() is Some(region) else { return None }
+  let seen : Set[String] = Set([])
+  let mut gap = 0
+  let mut last : Int32? = None
+  for mention in address.mentions {
+    seen.insert(mention.region.adcode)
+    if last is Some(end) {
+      gap += mention.start - end
+    }
+    last = Some(mention.end)
+  }
+  Some({
+    level: region.level,
+    regions: seen.length(),
+    gap,
+    rest: address.detail.length(),
+    adcode: region.adcode,
+  })
+}
+
+///|
+/// Whether `self` reads better as an address than `other`.
+fn Fit::beats(self : Fit, other : Fit) -> Bool {
+  if self.level != other.level {
+    return self.level > other.level
+  }
+  if self.regions != other.regions {
+    return self.regions > other.regions
+  }
+  if self.gap != other.gap {
+    return self.gap < other.gap
+  }
+  // Less left over only tells two readings of the same place apart.
+  self.adcode == other.adcode && self.rest < other.rest
+}
+
+///|
+/// The most characters of a remark before an address.
+const LONGEST_REMARK : Int32 = 8
+
+///|
+/// Whether a part can be a remark before the address, such as 重庆火锅底料
+/// or 深圳分公司地址: short, and without a digit.
+fn is_remark(part : Array[Char]) -> Bool {
+  part.length() <= LONGEST_REMARK &&
+  !part.iter().any(c => is_ascii_digit(to_half_width(c)))
+}
+
+///|
+/// Whether the address may begin at a later part, given the parts before
+/// it and how the text reads from there.
+///
+/// The later start must open with a place name, and that name must be
+/// one that can stand first: a province or a city, a name written out
+/// with 市 or 县, or a place inside one that an earlier part names. A
+/// district alone, as 新城区 after "徐州市", belongs to what came before.
+/// And the earlier parts must be remarks: not a place name by itself,
+/// which begins the address ("上海市" + "淮海中路333号…"), and not a road
+/// or a township.
+fn may_start_at(
+  earlier : ArrayView[Array[Char]],
+  later : Address,
+  hints : Map[String, String],
+  gazetteer : Gazetteer,
+) -> Bool {
+  guard later.mentions is [head, ..] && head.start == 0 else { return false }
+  guard later.region() is Some(region) else { return false }
+  let mut inside = false
+  for part in earlier {
+    let read = parse(String::from_iter(part.iter()), hints~, gazetteer~)
+    if read.region() is Some(place) && region.belongs_to(place) {
+      inside = true
+      if read.detail == "" {
+        return false
+      }
+    }
+    if part.last()
+      is Some('路' | '街' | '道' | '巷' | '弄' | '镇' | '乡' | '村') {
+      return false
+    }
+  }
+  // A township only means something after its county, and a retired name
+  // alone is too weak to begin again with: 南区 was once a district of 长沙.
+  if head.region.level is Town || (head.former is Some(_) && !inside) {
+    return false
+  }
+  inside ||
+  head.region.level is (Province | City) ||
+  head.text.to_array().last() is Some('市' | '县')
+}
+
+///|
+/// Reads the address from the parts that are neither the name nor the
+/// postcode, and returns what stands before it.
+///
+/// The parts are usually all address. But a note may come first and
+/// carry a place name of its own, as in "重庆火锅底料 张三 138… 重庆市开县
+/// 建国路89号"; then the address begins at a later part, and the earlier
+/// ones are what stands before it. A later start is only taken when
+/// everything before it is a short remark, it reads better than every
+/// earlier start, and `may_start_at` allows it.
+fn read_address(
+  parts : Array[Array[Char]],
+  hints : Map[String, String],
+  gazetteer : Gazetteer,
+) -> (String, Address) {
+  let whole = join_parts(parts)
+  let first = parse(whole, hints~, gazetteer~)
+  let mut best = (0, first)
+  if Fit::of(first) is Some(fit) {
+    let mut top = fit
+    for i in 1..<parts.length() {
+      // Only a short remark may be passed over. A part with a number in
+      // it, or a long one, is an address of its own, and of two
+      // addresses in one text the first is the one that is read.
+      if !is_remark(parts[i - 1]) {
+        break
+      }
+      let from_here = parse(
+        join_parts(parts[i:].to_owned()),
+        hints~,
+        gazetteer~,
+      )
+      if Fit::of(from_here) is Some(fit) &&
+        fit.beats(top) &&
+        may_start_at(parts[:i], from_here, hints, gazetteer) {
+        top = fit
+        best = (i, from_here)
+      }
+    }
+  }
+  let (start, address) = best
+  let written = join_parts(parts[start:].to_owned())
+  let earlier = parts[:start].map(part => String::from_iter(part.iter()))
+  let before = [..earlier, text_before(written, address)].filter(text => {
+    text != ""
+  })
+  (before.join(" "), address)
 }
 
 ///|

@@ -45,6 +45,9 @@ fn is_suspicious(number : String) -> Bool {
     [_] =>
       !(digits.length() <= 6 ||
       (digits is ['4' | '8', '0', '0', ..] && digits.length() == 10))
+    // 4008888888-1 is a service number with an extension.
+    [service, ..] if service.length() == 10 &&
+      (service.has_prefix("400") || service.has_prefix("800")) => false
     [area, subscriber, ..] =>
       !(area.has_prefix("0") &&
       subscriber.length() >= SUBSCRIBER_MIN &&
@@ -111,8 +114,8 @@ fn stray_digits(text : String, contact : Contact) -> String {
       out.write_string(digit.to_string())
     }
   }
-  // +86 before a mobile number is dropped from its normal form.
-  if out.to_string() == "68" {
+  // +86 or 0086 before a mobile number is dropped from its normal form.
+  if out.to_string() == "68" || out.to_string() == "0068" {
     ""
   } else {
     out.to_string()
@@ -174,11 +177,22 @@ fn crosses_parts(between : String, contact : Contact) -> Bool {
 /// The line of the entry with the names of its address taken out and the
 /// full name of `region` put where the first of them stood. Everything
 /// else stays as written. `None` when the names cannot be found in the
-/// line as they were read.
-fn with_region(entry : Entry, region : Region) -> String? {
+/// line as they were read. `skip` says how many earlier occurrences of
+/// the first name to leave alone.
+fn with_region(entry : Entry, region : Region, skip : Int32) -> String? {
   let chars = entry.text.to_array()
   let out = StringBuilder()
   let mut at = 0
+  // The first name may also stand in a note before the address, as in
+  // "开县客户 张三 138… 开县建国路89号"; `skip` passes over that many.
+  if entry.contact.address.mentions is [first, ..] {
+    let word = first.text.to_array()
+    for _ in 0..<skip {
+      guard index_of(chars, word, at) is Some(found) else { return None }
+      at = found + word.length()
+    }
+  }
+  out.write_string(text_of(chars[:at]))
   let mut placed = false
   for mention in entry.contact.address.mentions {
     let word = mention.text.to_array()
@@ -222,28 +236,40 @@ fn Batch::fix(
   region : Region,
   settled : (Entry) -> Bool,
 ) -> Fix? {
-  guard with_region(entry, region) is Some(line) else { return None }
-  guard read_entry(entry.line, line, self.contacts, self.hints, self.gazetteer)
-    is Some(again) else {
-    return None
+  for skip in 0..<MOST_SKIPPED {
+    guard with_region(entry, region, skip) is Some(line) else { break }
+    guard read_entry(
+        entry.line,
+        line,
+        self.contacts,
+        self.hints,
+        self.gazetteer,
+      )
+      is Some(again) else {
+      continue
+    }
+    let same_people = again.contact.name == entry.contact.name &&
+      again.contact.phones == entry.contact.phones &&
+      again.contact.postcode == entry.contact.postcode
+    // The names moved or changed; what follows them must read as before,
+    // or a name was put where a note stood.
+    let same_rest = again.contact.address.detail == entry.contact.address.detail &&
+      again.contact.before == entry.contact.before
+    let there = match again.contact.address.region() {
+      Some(found) => found.belongs_to(region)
+      None => false
+    }
+    if line != entry.text && same_people && same_rest && there && settled(again) {
+      return Some({ region, line, })
+    }
   }
-  let same_people = again.contact.name == entry.contact.name &&
-    again.contact.phones == entry.contact.phones &&
-    again.contact.postcode == entry.contact.postcode
-  let there = match again.contact.address.region() {
-    Some(found) => found.belongs_to(region)
-    None => false
-  }
-  // The names moved or changed; what follows them must read as before,
-  // or a name was put where a note stood.
-  let same_rest = again.contact.address.detail == entry.contact.address.detail &&
-    again.contact.before == entry.contact.before
-  if line != entry.text && same_people && same_rest && there && settled(again) {
-    Some({ region, line, })
-  } else {
-    None
-  }
+  None
 }
+
+///|
+/// How many occurrences of the first name are tried as the place where
+/// the address begins.
+const MOST_SKIPPED : Int32 = 3
 
 ///|
 /// The readings of an ambiguous entry: the one that was chosen first,
@@ -286,9 +312,44 @@ pub fn Batch::modern(self : Batch, entry : Entry) -> Fix? {
 }
 
 ///|
+/// What people write to the courier, longest first. It says how to hand
+/// the parcel over, not where it goes.
+let delivery_notes : Array[Array[Char]] = {
+  let notes = "放菜鸟驿站|放快递柜|放丰巢柜|送货上门|送货上楼|电话联系|提前联系|本人签收|放门卫|放门口|放驿站|放丰巢|放前台|放物业|放保安|急件|加急|尽快|到付|勿压|易碎"
+  let all : Array[Array[Char]] = notes
+    .split("|")
+    .map(note => note.to_array())
+    .collect()
+  all.sort_by((a, b) => b.length().compare(a.length()))
+  all
+}
+
+///|
+/// What the text before an address adds to where the parcel goes, in
+/// plain form. Words to the courier such as 放门卫 or 急件 add nothing, so
+/// two entries that differ only in them are still the same parcel.
+/// Anything else may be a building, a gate or a shop, and keeps two
+/// entries apart.
+fn locating(before : String) -> String {
+  let chars = before.to_array()
+  let out = StringBuilder()
+  let mut at = 0
+  while at < chars.length() {
+    match delivery_notes.search_by(note => word_at(chars, at, note)) {
+      Some(i) => at += delivery_notes[i].length()
+      None => {
+        out.write_char(chars[at])
+        at += 1
+      }
+    }
+  }
+  plain_detail(out.to_string())
+}
+
+///|
 /// What makes two entries the same parcel: who it goes to, by phone or
-/// else by name, and where, down to the township and to what is written
-/// before the address, such as a building. `None` when the entry says too
+/// else by name, and where, down to the township and to a building
+/// written before the address. `None` when the entry says too
 /// little: an address too vague to compare, or delivery details without a
 /// name and without a phone.
 fn Batch::parcel_key(self : Batch, entry : Entry) -> String? {
@@ -297,7 +358,7 @@ fn Batch::parcel_key(self : Batch, entry : Entry) -> String? {
   guard place_key(address) is Some(_) && address.adcode() is Some(adcode) else {
     return None
   }
-  let place = "\{adcode}|\{plain_detail(address.detail)}|\{plain_detail(contact.before)}"
+  let place = "\{adcode}|\{plain_detail(address.detail)}|\{locating(contact.before)}"
   if self.contacts {
     let who = contact.phone().unwrap_or(contact.name.unwrap_or(""))
     if who == "" {

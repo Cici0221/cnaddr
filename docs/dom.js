@@ -19,3 +19,10 @@ export function svg(tag, attrs = {}, ...children) {
 
 export const number = (n) => n.toLocaleString("zh-CN");
 export const share = (part, whole) => whole ? `${(part * 100 / whole).toFixed(1)}%` : "0%";
+
+// Hands a file to the browser to save.
+export function download(blob, name) {
+  const link = el("a", { href: URL.createObjectURL(blob), download: name });
+  link.click();
+  URL.revokeObjectURL(link.href);
+}

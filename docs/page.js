@@ -1,6 +1,6 @@
 import { parse, parse_contact, successors, report, csv, outline, check, shipping_rows } from "./cnaddr.js";
 import { workbook, worksheet } from "./xlsx.js";
-import { $, el, svg, number, share } from "./dom.js";
+import { $, el, svg, number, share, download } from "./dom.js";
 
 const examples = [
   ["旧地名", "重庆市开县人民路1号", ""],
@@ -320,12 +320,6 @@ function setLine(line, text) {
 }
 
 // ---- Files to download ----
-
-function download(blob, name) {
-  const link = el("a", { href: URL.createObjectURL(blob), download: name });
-  link.click();
-  URL.revokeObjectURL(link.href);
-}
 
 // The rows for the courier, the header first, as the user left them.
 function shippingRows() {

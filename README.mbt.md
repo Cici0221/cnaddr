@@ -16,6 +16,19 @@
 
 **在线试用：<https://cici0221.github.io/cnaddr/>**（在浏览器里运行，不上传内容）
 
+## 这个库做什么
+
+核心只有一件事：**从一段中文里认出它说的是哪个省、哪个市、哪个区县**，给出今天的行政区划代码。其余的功能都搭在这件事上面，用不到可以不看。
+
+| 层 | 做什么 | 入口 |
+|---|---|---|
+| 核心 | 认出省、市、区县、乡镇；处理重名、简称、旧地名 | `parse`、`extract`、`lookup` |
+| 读懂一行 | 把收货信息拆成姓名、电话、地址；把详细地址拆成路、门牌、楼栋 | `parse_contact`、`parse_detail` |
+| 读懂一批 | 找出有问题的行、重复的单、同一地址的不同写法 | `Batch` |
+| 交出去 | 整理成发货表，写成 CSV 或 Excel | `shipping_rows`、子包 `xlsx` |
+
+每个设计决定为什么这样定，写在[设计说明](docs/DESIGN.md)里；每个版本改了什么，见[更新日志](CHANGELOG.md)。
+
 ## 安装
 
 ```
@@ -30,7 +43,7 @@ import {
 }
 ```
 
-## 用法
+## 核心：认出地址
 
 ### 解析一条地址
 
@@ -228,6 +241,28 @@ test "adding your own places" {
 }
 ```
 
+### 查区划代码
+
+```mbt check
+///|
+test "look up regions by code or name" {
+  guard @cnaddr.lookup("320106") is Some(gulou) else { fail("no region") }
+  inspect(gulou.full_name(), content="江苏省南京市鼓楼区")
+  json_inspect(gulou.path().map(r => r.adcode), content=[
+    "320000", "320100", "320106",
+  ])
+  guard @cnaddr.lookup("32") is Some(jiangsu) else { fail("no region") }
+  inspect(jiangsu.children().length(), content="13")
+  json_inspect(@cnaddr.search("吉林").map(r => r.name), content=[
+    "吉林省", "吉林市",
+  ])
+}
+```
+
+## 在核心之上
+
+下面这些都以 `parse` 的结果为基础。
+
 ### 拆分收货信息
 
 `parse_contact` 处理的是用户粘贴进来的一整段收货信息：姓名、电话、邮编、地址的先后顺序不限，可以带"收货人""电话""地址"这样的标签，也可以不带。
@@ -415,29 +450,33 @@ test "checking parcels before shipping" {
 | `shipping_rows(waived?, copies?, notes?)` | 发货表的各行：收件人、电话、省、市、区县、详细地址、份数、备注、原文；`copies` 给出合并了几单，`notes` 往备注里加调用方自己的话 |
 | `to_shipping_csv(...)` | 同样的内容，带表头的 CSV 文本 |
 
-演示页在这之上做了三件库以外的事：把同一个人的几单合成一个包裹、按省设"要补运费"和"不发货"、把发货表存成 Excel 文件（其中一份按快递100 公开的批量寄件模板排列，没有实际上传验证过）。
+合并包裹（`merge_parcels`）、按省设规则（`Entry::rule`）、写 Excel（子包 `xlsx`）也都在库里，演示页只负责显示和记住用户点了什么。按快递100 公开模板排列的那份表格没有实际上传验证过。
 
 `choices` 和 `modern` 给出的那一行只替换地名，其余文字原样保留；每一行都重新读过一遍，确认姓名、电话没变，问题确实消失，才会给出。做不到的就不给，由人来改。
 
-### 查区划代码
+### 写出 Excel 文件
 
-```mbt check
+快递的批量下单页大多只收 .xlsx。子包 `Cici0221/cnaddr/xlsx` 不依赖任何表格软件，把几行文字直接写成一个 .xlsx 文件：
+
+```mbt nocheck
 ///|
-test "look up regions by code or name" {
-  guard @cnaddr.lookup("320106") is Some(gulou) else { fail("no region") }
-  inspect(gulou.full_name(), content="江苏省南京市鼓楼区")
-  json_inspect(gulou.path().map(r => r.adcode), content=[
-    "320000", "320100", "320106",
-  ])
-  guard @cnaddr.lookup("32") is Some(jiangsu) else { fail("no region") }
-  inspect(jiangsu.children().length(), content="13")
-  json_inspect(@cnaddr.search("吉林").map(r => r.name), content=[
-    "吉林省", "吉林市",
-  ])
+test "writing a spreadsheet" {
+  let batch = @cnaddr.Batch::read(
+    ["张三 13800138000 浙江省杭州市西湖区文三路1号"],
+    contacts=true,
+  )
+  let rows = [@cnaddr.Batch::shipping_header(), ..batch.shipping_rows()]
+  // 份数 is the seventh column; below the header it is written as numbers.
+  let sheet = @xlsx.Sheet::of_text("发货表", rows).with_numbers(6)
+  let bytes : Bytes = @xlsx.write([sheet])
+  // A zip archive begins with the letters PK.
+  inspect(bytes[0].to_int() == 'P'.to_int(), content="true")
 }
 ```
 
-### 命令行
+.xlsx 文件是一个压缩包，里面装着几份 XML。压缩包的格式和 CRC-32 校验是这个子包自己写的，文件不压缩，所以同样的内容永远得到同样的字节。单元格默认都是文字：电话号码开头的 0 不会丢，"=1+1" 也不会被当成公式执行。写出来的文件用 openpyxl 和 Numbers 打开核对过，没有在 Windows 的 Excel 上试过。
+
+## 命令行
 
 ```
 $ moon run cmd/main -- "广东省深圳市南山区科技园" "鼓楼区湖南路1号"
@@ -453,6 +492,8 @@ $ moon run cmd/main -- --contact "张三 13800138000 浙江省杭州市西湖区
 
 $ moon run cmd/main -- --report --file addresses.txt    # 一份文字报告
 $ moon run cmd/main -- --csv --file addresses.txt       # 整理成表格
+$ moon run cmd/main -- --xlsx 发货表.xlsx --contact --towns --file orders.txt   # 写成 Excel 发货表
+$ moon run cmd/main -- --xlsx k.xlsx --kuaidi100 --contact --file orders.txt    # 快递100 模板的列
 
 $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 上海市	-	徐汇区	310104	虹漕路461号58号楼5楼	-	-	-	虹漕路	461号	-	58号楼	-	5楼	-	-
@@ -468,6 +509,10 @@ $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 | `parse_detail(text)`、`Address::structure()` | 把详细地址拆成道路、门牌号、楼栋、房间等，返回 `Detail` |
 | `Batch::read(lines, contacts?, hints?)` | 一次读入多条地址，返回可以统计和比较的 `Batch` |
 | `Batch::choices / modern / duplicates / shipping_rows / to_shipping_csv` | 发货前检查：给出改好的行、找出重复的单、导出发货表 |
+| `merge_parcels`、`Holding` | 把几行合成一个包裹，别的行写的姓名、备注、电话都带过来 |
+| `Rule`、`Entry::rule` | 按省设"要补运费""不发货地区" |
+| `Batch::kuaidi100_rows`、`csv_text` | 快递100 模板的列；把几行文字写成 CSV |
+| `@xlsx.write / Sheet / Cell` | 子包：写 .xlsx 文件 |
 | `Region::distance_to / location / zone` | 两个区划之间的直线距离、中心点、所属大区 |
 | `lookup(adcode)` | 按 2、4、6 或 12 位代码查现行的 `Region` |
 | `search(name)` | 一个名称、简称或旧名可能指的所有现行 `Region` |
@@ -487,6 +532,8 @@ $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 ## 准确性
 
 真实地址没有现成可信的标注，所以这里用两种互补的办法，各有各的局限。
+
+另外，库里的每一条规则都有对应的测试：`moon test` 在 wasm、wasm-gc、js、native 四种编译目标上运行，覆盖库代码 97% 的行（`tools/coverage.sh`，持续集成里低于 95% 会报错）。覆盖率只说明代码被执行过，不说明结果对，所以下面两种办法才是准确性的依据。
 
 **认回测试：答案由构造保证。** `cmd/roundtrip` 拿数据表里的每个现行区县（2845 个）、每条旧地名记录（3539 条）、每个乡镇（38,785 个），按常见写法拼成地址，再看能不能认回它自己。写法的生成规则写在测试程序里，不调用库里的简称规则。
 
@@ -580,7 +627,8 @@ the reference is more specific: 24
 
 ```
 moon check --deny-warn
-moon test
+moon test --target all                                                # 四种编译目标
+tools/coverage.sh 95                                                  # 测试覆盖率，低于 95% 报错
 moonx tools/gen_data.mbtx                                             # 由 data/ 重新生成数据表
 moon run cmd/compare --release -- testdata/cpca_reference.tsv 5 94    # 与 cpca 对比，低于 94% 报错
 moon run cmd/priors --release -- testdata/cpca_reference.tsv          # 重新统计重名区的使用次数

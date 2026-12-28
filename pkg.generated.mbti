@@ -70,9 +70,11 @@ pub fn Batch::read(Array[String], contacts? : Bool, hints? : Map[String, String]
 pub fn Batch::repeats(Self) -> Int32
 pub fn Batch::same_place(Self) -> Array[Array[Entry]]
 pub fn Batch::shared_phones(Self) -> Array[(String, Array[Entry])]
+pub fn Batch::shipping_header() -> Array[String]
+pub fn Batch::shipping_rows(Self, waived? : (Entry, Issue) -> Bool, copies? : (Entry) -> Int32, notes? : (Entry) -> Array[String]) -> Array[Array[String]]
 pub fn Batch::tally(Self, Level) -> Array[(Region, Int32)]
 pub fn Batch::to_csv(Self) -> String
-pub fn Batch::to_shipping_csv(Self, waived? : (Entry, Issue) -> Bool) -> String
+pub fn Batch::to_shipping_csv(Self, waived? : (Entry, Issue) -> Bool, copies? : (Entry) -> Int32, notes? : (Entry) -> Array[String]) -> String
 pub fn Batch::with_issue(Self, Issue) -> Array[Entry]
 pub fn Batch::zones(Self) -> Array[(String, Int32)]
 

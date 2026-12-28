@@ -295,7 +295,13 @@ pub fn Batch::duplicates(self : Batch) -> Array[Array[Entry]] {
 }
 
 ///|
-const SHIPPING_HEADER : String = "收件人,电话,省,市,区县,详细地址,备注,原文"
+/// The names of the columns of `shipping_rows`.
+pub fn Batch::shipping_header() -> Array[String] {
+  [
+    "收件人", "电话", "省", "市", "区县", "详细地址", "份数", "备注",
+    "原文",
+  ]
+}
 
 ///|
 /// The city column of a courier's form. A province-level city stands in
@@ -317,36 +323,59 @@ fn shipping_city(address : Address) -> String {
 }
 
 ///|
-/// The batch as the table couriers ask for when many parcels are entered
-/// at once: recipient, the number to call, province, city, county and the
-/// rest of the address, which begins with the township when one was
-/// recognized. 备注 names what is still wrong with the row, except the
-/// issues for which `waived` holds, and the last column is the line as it
-/// was written, because text before the first place name is in no other
-/// column. Rows end with a line feed, and fields are guarded as in
-/// `to_csv`.
-pub fn Batch::to_shipping_csv(
+/// The batch as the rows of the table couriers ask for when many parcels
+/// are entered at once: recipient, the number to call, province, city,
+/// county and the rest of the address, which begins with the township
+/// when one was recognized.
+///
+/// 份数 is what `copies` says for the entry, for a caller that has put
+/// several orders of one person into one parcel. 备注 names what is still
+/// wrong with the row, except the issues for which `waived` holds, and
+/// then whatever `notes` adds. The last column is the line as it was
+/// written, because text before the first place name is in no other
+/// column.
+pub fn Batch::shipping_rows(
   self : Batch,
   waived~ : (Entry, Issue) -> Bool = (_, _) => false,
-) -> String {
-  let out = StringBuilder()
-  out.write_string(SHIPPING_HEADER)
-  out.write_char('\n')
+  copies~ : (Entry) -> Int32 = _ => 1,
+  notes~ : (Entry) -> Array[String] = _ => [],
+) -> Array[Array[String]] {
   let name = (region : Region?) => region.map(r => r.name).unwrap_or("")
-  for entry in self.entries {
+  self.entries.map(entry => {
     let contact = entry.contact
     let address = contact.address
-    let open = entry.issues.filter(issue => !waived(entry, issue))
-    let row = [
+    let open = entry.issues
+      .filter(issue => !waived(entry, issue))
+      .map(issue => issue.label())
+    [
       contact.name.unwrap_or(""),
       contact.phone().unwrap_or(""),
       name(address.province),
       shipping_city(address),
       name(address.county),
       "\{name(address.town)}\{address.detail}",
-      open.map(issue => issue.label()).join(" "),
+      copies(entry).to_string(),
+      [..open, ..notes(entry)].join(" "),
       entry.text,
     ]
+  })
+}
+
+///|
+/// `shipping_rows` under `shipping_header` as CSV text. Rows end with a
+/// line feed, and fields are guarded as in `to_csv`.
+pub fn Batch::to_shipping_csv(
+  self : Batch,
+  waived~ : (Entry, Issue) -> Bool = (_, _) => false,
+  copies~ : (Entry) -> Int32 = _ => 1,
+  notes~ : (Entry) -> Array[String] = _ => [],
+) -> String {
+  let out = StringBuilder()
+  let rows = [
+    Batch::shipping_header(),
+    ..self.shipping_rows(waived~, copies~, notes~),
+  ]
+  for row in rows {
     out.write_string(row.map(csv_field).join(","))
     out.write_char('\n')
   }

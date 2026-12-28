@@ -411,7 +411,10 @@ test "checking parcels before shipping" {
 | `choices(entry)` | 有歧义的那一行可能指的每个地方，各带一行改好的原文 |
 | `modern(entry)` | 用了旧地名的那一行换成今天写法后的原文 |
 | `duplicates()` | 像是同一单录了两次的行：同一个电话（没有电话时看姓名）、同一个地址，写法不同也算 |
-| `to_shipping_csv(waived?)` | 发货表：收件人、电话、省、市、区县、详细地址、备注、原文 |
+| `shipping_rows(waived?, copies?, notes?)` | 发货表的各行：收件人、电话、省、市、区县、详细地址、份数、备注、原文；`copies` 给出合并了几单，`notes` 往备注里加调用方自己的话 |
+| `to_shipping_csv(...)` | 同样的内容，带表头的 CSV 文本 |
+
+演示页在这之上做了三件库以外的事：把同一个人的几单合成一个包裹、按省设"要补运费"和"不发货"、把发货表存成 Excel 文件（其中一份按快递100 公开的批量寄件模板排列，没有实际上传验证过）。
 
 `choices` 和 `modern` 给出的那一行只替换地名，其余文字原样保留；每一行都重新读过一遍，确认姓名、电话没变，问题确实消失，才会给出。做不到的就不给，由人来改。
 
@@ -463,7 +466,7 @@ $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 | `parse_contact(text, hints?)` | 把收货信息拆成姓名、电话、邮编和地址，返回 `Contact` |
 | `parse_detail(text)`、`Address::structure()` | 把详细地址拆成道路、门牌号、楼栋、房间等，返回 `Detail` |
 | `Batch::read(lines, contacts?, hints?)` | 一次读入多条地址，返回可以统计和比较的 `Batch` |
-| `Batch::choices / modern / duplicates / to_shipping_csv` | 发货前检查：给出改好的行、找出重复的单、导出发货表 |
+| `Batch::choices / modern / duplicates / shipping_rows / to_shipping_csv` | 发货前检查：给出改好的行、找出重复的单、导出发货表 |
 | `Region::distance_to / location / zone` | 两个区划之间的直线距离、中心点、所属大区 |
 | `lookup(adcode)` | 按 2、4、6 或 12 位代码查现行的 `Region` |
 | `search(name)` | 一个名称、简称或旧名可能指的所有现行 `Region` |

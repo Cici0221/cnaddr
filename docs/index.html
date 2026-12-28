@@ -237,7 +237,17 @@
   .finish { text-align: center; padding: 40px 28px !important; }
   .finish h3 { margin: 0 0 6px; font: 600 26px/1.2 var(--display); }
   .finish p { margin: 0 0 20px; color: var(--muted); }
-  .finish button { font-size: 16px; padding: 12px 26px; }
+  .finish .actions { justify-content: center; }
+  .finish button.primary { font-size: 16px; padding: 12px 26px; }
+  .finish .fine { margin: 18px auto 0; font-size: 12.5px; max-width: 34em; }
+  .rules { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+  .rule-list { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 22px; }
+  .rule { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .rule small { color: var(--muted); }
+  .seg { display: inline-flex; background: var(--fill); border-radius: 9px; padding: 2px; }
+  .seg button { background: transparent; color: var(--ink); font-size: 12.5px; padding: 4px 9px; border-radius: 7px; }
+  .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
+  @media (prefers-color-scheme: dark) { .seg button.on { background: #636366; } }
   details#extras { margin-top: 72px; }
   details#extras > summary { font-size: 17px; color: var(--muted); }
   details#extras > summary small { font-size: 13px; }
@@ -343,7 +353,7 @@
 </main>
 
 <script type="module">
-import { parse, parse_contact, successors, report, csv, outline, check, shipping_csv } from "./cnaddr.js";
+import { parse, parse_contact, successors, report, csv, outline, check, shipping_rows } from "./cnaddr.js";
 
 const examples = [
   ["旧地名", "重庆市开县人民路1号", ""],
@@ -625,7 +635,7 @@ function fail(message, target = "report") {
 
 // The lines being worked on, blank where one was removed so that the
 // others keep their numbers, and what the user said needs no change.
-const parcels = { lines: [], accepted: new Set(), all: false };
+const parcels = { lines: [], accepted: new Set(), all: false, copies: new Map(), rules: new Map(), showRules: false };
 const SHOWN = 20;
 // What each issue asks of the person, in plain words.
 const asks = {
@@ -638,9 +648,12 @@ const asks = {
   "缺区县": "只写到了市，没写是哪个区县",
   "缺详细地址": "没有路名和门牌号",
   "旧地名": "用的是已经撤销的旧地名",
+  "不发货地区": "这一单寄往你设成不发货的省",
+  "要补运费": "这一单寄往你设成要补运费的省",
 };
 
 const kinds = [
+  ["不发货地区", "按你定的规则，这个省不发货。删掉这一单，或者这一单破例照发。", "stop"],
   ["未识别", "没有认出省市区，快递单上会缺地区。补上省市区，或者删掉不是地址的行。", "stop"],
   ["电话可疑", "有一串像手机号的数字，但位数不对，多半是少抄或多抄了一位。", "stop"],
   ["缺电话", "没有找到电话，快递员联系不上收件人。", "stop"],
@@ -650,6 +663,7 @@ const kinds = [
   ["缺区县", "只认到省或市，没有写到区县，分拣时容易走错。", "check"],
   ["缺详细地址", "只有省市区，后面没有路名和门牌，送不到门口。", "check"],
   ["旧地名", "写的是已经撤销或改名的地名，可以一键换成今天的写法。", "tidy"],
+  ["要补运费", "按你定的规则，这个省要补运费。发货表的备注里会一直写着“要补运费”，方便你按它收钱。", "check"],
 ];
 const keyOf = (label, text) => `${label}|${text}`;
 const groupKey = (group) => "同一单|" + group.map((entry) => entry.text).sort().join("\n");
@@ -661,9 +675,189 @@ function button(label, action, kind = "") {
 }
 
 function setLine(line, text) {
+  // A parcel that holds several orders is counted by its line, which
+  // stays the same however the text is corrected; only removing it ends it.
+  if (!text) parcels.copies.delete(line);
   parcels.lines[line - 1] = text;
   showTodo();
 }
+
+// ---- Files to download ----
+
+const CRC = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return (bytes) => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+})();
+
+// A zip archive with its files stored as they are, which is all a
+// spreadsheet of this size needs.
+function zip(files) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  const directory = [];
+  let offset = 0;
+  const header = (signature, name, data, extra) => {
+    const bytes = new Uint8Array(extra.length ? 46 + name.length : 30 + name.length);
+    const view = new DataView(bytes.buffer);
+    let at = 0;
+    const u16 = (value) => { view.setUint16(at, value, true); at += 2; };
+    const u32 = (value) => { view.setUint32(at, value, true); at += 4; };
+    u32(signature);
+    if (extra.length) u16(20);
+    u16(20); u16(0x0800); u16(0); u16(0); u16(0x21);
+    u32(CRC(data)); u32(data.length); u32(data.length);
+    u16(name.length); u16(0);
+    if (extra.length) { u16(0); u16(0); u16(0); u32(0); u32(extra[0]); }
+    bytes.set(name, at);
+    return bytes;
+  };
+  for (const [path, text] of files) {
+    const name = encoder.encode(path);
+    const data = encoder.encode(text);
+    const local = header(0x04034b50, name, data, []);
+    directory.push(header(0x02014b50, name, data, [offset]));
+    parts.push(local, data);
+    offset += local.length + data.length;
+  }
+  const size = directory.reduce((sum, entry) => sum + entry.length, 0);
+  const end = new Uint8Array(22);
+  const view = new DataView(end.buffer);
+  view.setUint32(0, 0x06054b50, true);
+  view.setUint16(8, files.length, true);
+  view.setUint16(10, files.length, true);
+  view.setUint32(12, size, true);
+  view.setUint32(16, offset, true);
+  return new Blob([...parts, ...directory, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+// What XML cannot hold is dropped, and a cell is cut at the most a
+// spreadsheet takes.
+const CELL_LIMIT = 32767;
+const xmlText = (text) => String(text).slice(0, CELL_LIMIT).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
+  .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const columnName = (index) => index < 26 ? String.fromCharCode(65 + index) : columnName(Math.floor(index / 26) - 1) + String.fromCharCode(65 + index % 26);
+
+// One worksheet. Every cell is text, so that a phone number keeps its
+// leading zero and nothing is taken for a formula. `cells` adds single
+// cells by reference, as the mark some upload pages look for; they must
+// lie below the rows.
+function worksheet(rows, cells = {}, numbers = []) {
+  const cell = (value, c, r) => {
+    if (value === "") return "";
+    const ref = `${columnName(c)}${r + 1}`;
+    // A column of counts is written as numbers below its header, so that it can be summed.
+    if (r > 0 && numbers.includes(c) && /^\d{1,9}$/.test(value)) return `<c r="${ref}"><v>${value}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`;
+  };
+  const lines = rows.map((row, r) => `<row r="${r + 1}">` + row.map((value, c) => cell(value, c, r)).join("") + "</row>");
+  for (const [ref, value] of Object.entries(cells)) {
+    lines.push(`<row r="${ref.replace(/\D/g, "")}"><c r="${ref}" t="inlineStr"><is><t>${xmlText(value)}</t></is></c></row>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${lines.join("")}</sheetData></worksheet>`;
+}
+
+// A workbook of the given sheets, each a name and the XML of a worksheet.
+function workbook(sheets) {
+  const ns = "http://schemas.openxmlformats.org";
+  const files = [
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${ns}/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheets>${sheets.map(([name], i) => `<sheet name="${xmlText(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${ns}/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${ns}/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`],
+    ...sheets.map(([, xml], i) => [`xl/worksheets/sheet${i + 1}.xml`, xml]),
+  ];
+  return zip(files);
+}
+
+function download(blob, name) {
+  const link = el("a", { href: URL.createObjectURL(blob), download: name });
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+// The rows for the courier, the header first, as the user left them.
+function shippingRows() {
+  const copies = [...parcels.copies].map(([line, count]) => `${count}\t${line}`).join("\n");
+  return JSON.parse(shipping_rows([...parcels.accepted].join("\n"), copies));
+}
+
+const exportsOffered = [
+  ["下载 Excel 表格", "发货表.xlsx", () => workbook([["发货表", worksheet(shippingRows(), {}, [6])]])],
+  // The columns of the template that kuaidi100.com publishes for its
+  // batch page (importSentDemo.xlsx, 2026-05-25), which also carries a
+  // mark on its third sheet.
+  ["快递100 批量寄件模板", "快递100批量寄件.xlsx", () => {
+    const [, ...rows] = shippingRows();
+    const out = [["收件人姓名", "收件人电话", "收件人公司名称", "收件人地址", "物品名称", "快递公司", "备注", "运费（元）", "重量（KG）", "保价金额"]];
+    for (const [name, phone, province, city, county, detail, copies, note] of rows) {
+      const address = province + (city === province ? "" : city) + (county === city ? "" : county) + detail;
+      out.push([name, phone, "", address, "", "", [copies === "1" ? "" : `${copies}份`, note].filter(Boolean).join(" "), "", "", ""]);
+    }
+    return workbook([["Sheet1", worksheet(out)], ["Sheet2", worksheet([])], ["Sheet3", worksheet([], { X6: "KD100FORSENT" })]]);
+  }],
+  ["CSV", "发货表.csv", () => new Blob(["\ufeff", shippingRows().map((row) => row.map(csvField).join(",")).join("\n") + "\n"], { type: "text/csv;charset=utf-8" })],
+];
+// A field that begins like a formula is given an apostrophe, as the
+// library does for its own tables.
+const csvField = (text) => {
+  const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+};
+
+// ---- Rules about where parcels go ----
+
+const RULES_KEY = "cnaddr.rules";
+const REMOTE = ["新疆维吾尔自治区", "西藏自治区", "青海省", "甘肃省", "宁夏回族自治区", "内蒙古自治区", "海南省"];
+function loadRules() {
+  try {
+    const saved = Object.entries(JSON.parse(localStorage.getItem(RULES_KEY) ?? "{}") ?? {});
+    return new Map(saved.filter(([, label]) => label === "要补运费" || label === "不发货地区"));
+  } catch (error) {
+    return new Map();
+  }
+}
+function setRule(province, label) {
+  if (label) parcels.rules.set(province, label); else parcels.rules.delete(province);
+  try { localStorage.setItem(RULES_KEY, JSON.stringify(Object.fromEntries(parcels.rules))); } catch (error) { /* private mode */ }
+  showTodo();
+}
+
+function rulesPanel(provinces) {
+  const box = el("div", { class: "rules" },
+    el("div", { class: "empty" }, "哪些省要补运费、哪些省不发货，由你来定。这批地址去了下面这些省；规则只记在这台电脑的浏览器里。"));
+  const preset = REMOTE.filter((name) => provinces.some((p) => p.name === name) && !parcels.rules.has(name));
+  if (preset.length) {
+    box.append(el("div", { class: "actions" }, button(`把常说的偏远省份（${preset.map(shortName).join("、")}）设成要补运费`, () => {
+      for (const name of preset) parcels.rules.set(name, "要补运费");
+      setRule(preset[0], "要补运费");
+    })));
+  }
+  const list = el("div", { class: "rule-list" });
+  for (const { name, count } of provinces) {
+    const row = el("div", { class: "rule" }, el("span", {}, shortName(name), el("small", {}, ` ${number(count)} 条`)));
+    const current = parcels.rules.get(name) ?? "";
+    const group = el("span", { class: "seg", role: "group", "aria-label": name });
+    for (const [label, value] of [["正常发", ""], ["补运费", "要补运费"], ["不发", "不发货地区"]]) {
+      const option = button(label, () => setRule(name, value), current === value ? "on" : "");
+      option.setAttribute("aria-pressed", String(current === value));
+      group.append(option);
+    }
+    row.append(group);
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+const shortName = (name) => name.replace(/(维吾尔|壮族|回族)?自治区$|特别行政区$|省$|市$/, "");
 
 function saveFile(text, name) {
   // The byte order mark makes Excel read the file as UTF-8.
@@ -677,6 +871,8 @@ const lineNo = (line) => "#" + String(line).padStart(2, "0");
 const sectionHead = (label, count, unit, note) => el("div", { class: "sec-head" },
   el("span", { class: "tag" }, label), el("span", { class: "tally" }, number(count), el("small", {}, unit)),
   el("div", { class: "empty" }, note));
+
+const ruleLabels = ["不发货地区", "要补运费"];
 
 // The issues of an entry that the user has not waved through.
 const openIssues = (entry) => entry.issues.filter((label) => !parcels.accepted.has(keyOf(label, entry.text)));
@@ -707,8 +903,10 @@ function todoItem(entry, label) {
     input.focus();
   }));
   actions.append(
-    button("不用改", () => {
-      for (const issue of issues) parcels.accepted.add(keyOf(issue, entry.text));
+    button(label === "不发货地区" ? "这一单照发" : label === "要补运费" ? "知道了" : "不用改", () => {
+      // A rule is answered on its own; the other issues of the row are still asked about.
+      const answered = ruleLabels.includes(label) ? [label] : issues.filter((issue) => !ruleLabels.includes(issue));
+      for (const issue of answered) parcels.accepted.add(keyOf(issue, entry.text));
       showTodo();
     }, "quiet"),
     button("删掉这条", () => setLine(entry.line, ""), "quiet"));
@@ -745,14 +943,31 @@ function focusCard(ask, why, body) {
   return el("div", { class: "card focus" }, el("h3", { class: "ask" }, ask), el("p", { class: "why" }, why), body);
 }
 
+// How many orders the entries of a group stand for together.
+const copiesOf = (group) => group.reduce((sum, entry) => sum + (parcels.copies.get(entry.line) ?? 1), 0);
+
 function duplicateItem(group) {
   const box = el("div", { class: "item" });
   for (const entry of group) {
     box.append(el("div", { class: "said" }, el("span", { class: "no" }, lineNo(entry.line)), entry.text));
   }
+  const names = new Set(group.map((entry) => entry.name).filter(Boolean));
+  if (names.size > 1) box.append(el("div", { class: "also" }, `姓名不一样（${[...names].join("、")}），合并或只留一条都会只剩第一条的姓名。`));
   box.append(el("div", { class: "actions" },
+    button(`合成一个包裹（${copiesOf(group)} 份）`, () => {
+      const total = copiesOf(group);
+      for (const entry of group.slice(1)) {
+        parcels.copies.delete(entry.line);
+        parcels.lines[entry.line - 1] = "";
+      }
+      parcels.copies.set(group[0].line, total);
+      showTodo();
+    }),
     button("是重复，只留第一条", () => {
-      for (const entry of group.slice(1)) parcels.lines[entry.line - 1] = "";
+      for (const entry of group.slice(1)) {
+        parcels.copies.delete(entry.line);
+        parcels.lines[entry.line - 1] = "";
+      }
       showTodo();
     }),
     button("不是，都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
@@ -779,7 +994,8 @@ function showTodo() {
     // Writing a long text into the box is slow, so it waits for a pause.
     clearTimeout(parcels.writing);
     parcels.writing = setTimeout(() => { if (parcels.lines.length) $("batch").value = text; }, 300);
-    data = JSON.parse(check(text, $("batch-towns").checked, $("batch-contacts").checked));
+    const rules = [...parcels.rules].map(([province, label]) => `${province}=${label}`).join("\n");
+    data = JSON.parse(check(text, $("batch-towns").checked, $("batch-contacts").checked, rules));
   } catch (error) {
     fail("这批内容没有处理成功。如果特别多，可以分几次试。", "todo");
     return;
@@ -806,13 +1022,16 @@ function showTodo() {
   for (const group of groups) for (const entry of group) open.add(entry.line);
   if (groups.length) {
     first = () => focusCard("这几条像是同一单，录了两次？",
-      "电话和地址都一样，只是写法不同。重复的只留一条，确实要发两份就都留着。", duplicateItem(groups[0]));
+      "电话和地址都一样。同一个人下了两单就合成一个包裹，录重了就只留一条。", duplicateItem(groups[0]));
     sections.unshift(duplicateSection(groups));
   }
 
   const left = open.size;
   const ready = data.total - left;
-  const save = (kind) => button("下载发货表", () => saveFile(shipping_csv([...parcels.accepted].join("\n")), "发货表.csv"), kind);
+  const save = (kind, which = 0) => {
+    const [label, name, make] = exportsOffered[which];
+    return button(which ? label : (kind === "quiet" ? "下载发货表" : label), () => download(make(), name), kind);
+  };
   $("main").classList.add("working");
   $("loaded").hidden = false;
   $("loaded-text").textContent = `读入了 ${number(data.total)} 条`;
@@ -826,12 +1045,19 @@ function showTodo() {
   if (left) {
     status.push(el("div", { class: "actions" },
       button(parcels.all ? "一条一条来" : "全部列出来", () => { parcels.all = !parcels.all; showTodo(); }, "quiet"),
+      button(parcels.showRules ? "收起运费规则" : "偏远和不发货地区", () => { parcels.showRules = !parcels.showRules; showTodo(); }, "quiet"),
       save("quiet")));
+  } else {
+    status.push(el("div", { class: "actions" },
+      button(parcels.showRules ? "收起运费规则" : "偏远和不发货地区", () => { parcels.showRules = !parcels.showRules; showTodo(); }, "quiet")));
   }
+  if (parcels.showRules) status.push(rulesPanel(data.provinces));
   $("status").replaceChildren(...status);
   if (!left) {
     target.append(el("div", { class: "card finish" }, el("h3", {}, "可以发货了"),
-      el("p", {}, "表格里收件人、电话、省、市、区县、详细地址各占一列，最后一列是原文，方便核对。"), save("primary")));
+      el("p", {}, "表格里收件人、电话、省、市、区县、详细地址、份数各占一列，最后一列是原文，方便核对。"),
+      el("div", { class: "actions" }, save("primary", 0), save("", 1), save("quiet", 2)),
+      el("p", { class: "fine" }, "“快递100 批量寄件模板”是照快递100 官网公开的模板排的列，应该可以在它的批量寄件页上传，但我们还没有实际传过。这份文件没有“原文”一列，写在地址前面的话（比如“放门卫”）不会带上，请对照第一个表格。")));
   } else if (parcels.all) {
     target.append(...sections);
   } else {
@@ -845,6 +1071,7 @@ function forgetParcels(note = "") {
   clearTimeout(parcels.writing);
   parcels.lines = [];
   parcels.accepted = new Set();
+  parcels.copies = new Map();
   $("main").classList.remove("working");
   $("loaded").hidden = true;
   $("status").replaceChildren();
@@ -853,6 +1080,9 @@ function forgetParcels(note = "") {
 
 function startCheck() {
   clearTimeout(parcels.writing);
+  parcels.original = $("batch").value;
+  parcels.copies = new Map();
+  parcels.rules = loadRules();
   // A spreadsheet row arrives with tabs between its cells, and files
   // from old systems end their lines with a lone carriage return.
   parcels.lines = $("batch").value.replaceAll("\t", " ").replace(/\r\n?/g, "\n").split("\n");
@@ -936,7 +1166,14 @@ $("batch-sample").addEventListener("click", loadSample);
 for (const id of ["batch-contacts", "batch-towns"]) {
   $(id).addEventListener("input", () => { if (parcels.lines.length) showTodo(); });
 }
-$("again").addEventListener("click", () => { forgetParcels(); $("batch").focus(); });
+// Starting over gives back what was pasted, not what is left of it
+// after lines were merged or removed.
+$("again").addEventListener("click", () => {
+  const original = parcels.original ?? "";
+  forgetParcels();
+  $("batch").value = original;
+  $("batch").focus();
+});
 // Pasting is the whole of the first step; no second click is asked for.
 $("batch").addEventListener("paste", () => setTimeout(() => { if ($("batch").value.includes("\n")) startCheck(); }, 0));
 $("batch").addEventListener("input", () => {

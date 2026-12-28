@@ -52,7 +52,9 @@ pub fn Detail::is_empty(self : Detail) -> Bool {
 ///|
 /// The fields while the detail is being read.
 priv struct Builder {
-  values : Array[String]
+  /// The pieces of each field, joined when reading is done. Joining on
+  /// every addition would copy a long field again and again.
+  values : Array[Array[String]]
   /// The field of the piece that ends exactly where reading stands, if
   /// nothing separates the two. Text that follows directly may extend it.
   mut last : Slot?
@@ -64,23 +66,28 @@ priv struct Builder {
 
 ///|
 fn Builder::new() -> Builder {
-  { values: Array::make(11, ""), last: None, premise_leads: false, }
+  { values: Array::makei(11, _ => []), last: None, premise_leads: false, }
 }
 
 ///|
 fn Builder::has(self : Builder, slot : Slot) -> Bool {
-  self.values[slot.index()] != ""
+  !self.values[slot.index()].is_empty()
 }
 
 ///|
 fn Builder::append(self : Builder, slot : Slot, text : String) -> Unit {
   let i = slot.index()
-  let glue = if slot == Rest && self.values[i] != "" && self.last != Some(Rest) {
+  let glue = if slot == Rest &&
+    !self.values[i].is_empty() &&
+    self.last != Some(Rest) {
     " "
   } else {
     ""
   }
-  self.values[i] = "\{self.values[i]}\{glue}\{text}"
+  if glue != "" {
+    self.values[i].push(glue)
+  }
+  self.values[i].push(text)
   if slot is (Road | Number) && self.has(Premise) && !self.has(Building) {
     self.premise_leads = true
   }
@@ -102,9 +109,17 @@ fn Builder::put(self : Builder, slot : Slot, text : String) -> Unit {
 }
 
 ///|
+/// Empties a field and returns what was in it.
+fn Builder::take(self : Builder, slot : Slot) -> String {
+  let text = self.values[slot.index()].join("")
+  self.values[slot.index()].clear()
+  text
+}
+
+///|
 fn Builder::get(self : Builder, slot : Slot) -> String? {
   if self.has(slot) {
-    Some(self.values[slot.index()])
+    Some(self.values[slot.index()].join(""))
   } else {
     None
   }
@@ -123,7 +138,7 @@ fn Builder::finish(self : Builder) -> Detail {
     unit: self.get(Unit),
     floor: self.get(Floor),
     room: self.get(Room),
-    rest: self.values[Rest.index()],
+    rest: self.values[Rest.index()].join(""),
   }
 }
 
@@ -141,12 +156,16 @@ fn Builder::put_name(
   name : ArrayView[Char],
   next : Slot,
 ) -> Unit {
-  let named = next is (Building | Unit | Floor | Room) &&
+  let before_inside = next is (Building | Unit | Floor | Room) &&
     name.length() >= 2 &&
-    !self.has(Premise) &&
+    !is_ascii_digit(name[0]) &&
     !self.has(Building) &&
     !self.has(Unit) &&
     !self.has(Floor)
+  if before_inside {
+    self.yield_premise()
+  }
+  let named = before_inside && !self.has(Premise)
   self.put(if named { Premise } else { Rest }, text_of(name))
 }
 
@@ -154,8 +173,22 @@ fn Builder::put_name(
 /// Stores a number written without a counting word. After a road it is the
 /// house number. Otherwise 3-2-501 is building, unit and room, 2-501 is
 /// building and room, and a single number is the room.
-fn Builder::put_bare(self : Builder, number : ArrayView[Char]) -> Unit {
+fn Builder::put_bare(
+  self : Builder,
+  number : ArrayView[Char],
+  more~ : Bool,
+) -> Unit {
   let text = text_of(number)
+  // T3 before more text is a tower: 望京SOHO T3 B座1208.
+  let tower = more &&
+    number.length() <= 3 &&
+    is_ascii_letter(number[0]) &&
+    number[1:].iter().all(is_ascii_digit) &&
+    !self.has(Room)
+  if tower {
+    self.put(Building, text)
+    return
+  }
   let on_road = self.has(Road) &&
     !self.has(Number) &&
     !self.has(Premise) &&
@@ -169,8 +202,9 @@ fn Builder::put_bare(self : Builder, number : ArrayView[Char]) -> Unit {
   let pieces : Array[String] = text.split("-").map(p => p.to_owned()).collect()
   let slots : Array[Slot] = match (pieces.length(), self.has(Building)) {
     (1, _) => [Room]
-    // 1401-1405 is a range of rooms.
-    (2, _) if pieces[0].length() >= 3 && pieces[1].length() >= 3 => [Room]
+    // 1401-1405 is a range of rooms; so are 2513-15 and, on a known
+    // floor, 03-05.
+    (2, _) if pieces[0].length() >= 3 || self.has(Floor) => [Room]
     (2, false) => [Building, Room]
     (2, true) => [Unit, Room]
     (3, false) => [Building, Unit, Room]
@@ -222,13 +256,37 @@ fn Builder::put_counted(
     Number => {
       self.put_name(pending, Number)
       let in_building = self.has(Building) || self.has(Unit) || self.has(Floor)
-      if !self.has(Number) || self.last == Some(Number) {
+      if self.last == Some(Number) {
+        // 123弄5号
         self.append(Number, text)
+      } else if self.last == Some(Rest) && self.has(Number) {
+        // The number of a second address, whose road was not taken either.
+        self.put(Rest, text)
       } else if in_building && !self.has(Room) {
         // 3号楼2单元501号
         self.append(Room, text)
       } else {
-        self.put(Rest, text)
+        self.put(Number, text)
+      }
+    }
+    Room => {
+      self.put_name(pending, Room)
+      // 3-501室 is room 501 in building 3.
+      let pieces : Array[String] = text
+        .split("-")
+        .map(p => p.to_owned())
+        .collect()
+      let split = pieces.length() == 2 &&
+        pieces[0].length() <= 2 &&
+        pieces[1].length() >= 4 &&
+        !self.has(Building) &&
+        !self.has(Floor) &&
+        !self.has(Room)
+      if split {
+        self.append(Building, pieces[0])
+        self.append(Room, pieces[1])
+      } else {
+        self.put(Room, text)
       }
     }
     _ => {
@@ -241,7 +299,7 @@ fn Builder::put_counted(
 ///|
 /// Words for where two roads meet; they stay with the road.
 let road_corners : Array[Array[Char]] = [
-  "交叉口", "交汇处", "交界处", "路口", "口",
+  "交叉口", "交汇处", "交界处", "交口", "路口", "口",
 ].map(word => word.iter().collect())
 
 ///|
@@ -263,7 +321,11 @@ fn road_tail_end(chars : Array[Char], at : Int32) -> Int32? {
   }
   for word in road_corners {
     if word_at(chars, at, word) {
-      return Some(at + word.length())
+      let end = at + word.length()
+      // 口腔医院 and 口岸大厦 begin with 口 themselves.
+      let begins_name = end < n &&
+        chars[end] is ('腔' | '岸' | '福' | '子' | '袋')
+      return if begins_name && word.length() == 1 { None } else { Some(end) }
     }
   }
   if is_direction(chars[at]) &&
@@ -292,11 +354,40 @@ fn runs_on(
   if ending.slot == Road && stem < 2 {
     return true
   }
+  // 学院路街道 and 五一路社区 are named after the road.
+  if ending.slot == Road &&
+    following.slot is (Township | Village) &&
+    following.chars.length() >= 2 {
+    return true
+  }
   // 学院路, 花园路, 广场路
   if ending.slot == Premise && following.slot == Road {
     return true
   }
   name_stops_at(chars, next + following.chars.length())
+}
+
+///|
+/// The field of the number that follows the gaps at `at`, or `Rest`.
+fn slot_after_gap(chars : Array[Char], at : Int32) -> Slot {
+  let n = chars.length()
+  let mut next = at
+  while next < n && next - at < 4 && is_detail_gap(chars[next]) {
+    next += 1
+  }
+  if wing_at(chars, next) is Some(_) {
+    Building
+  } else if counted_at(chars, next)
+    is Some((Building | Unit | Floor as slot, _)) {
+    slot
+  } else if next < n &&
+    is_ascii_letter(chars[next]) &&
+    bare_number_at(chars, next) is Some(_) {
+    // A tower such as T3.
+    Building
+  } else {
+    Rest
+  }
 }
 
 ///|
@@ -326,9 +417,18 @@ pub fn parse_detail(text : StringView) -> Detail {
     let c = chars[i]
     let pending = chars[start:i]
     if c == '(' {
-      // A remark in brackets is kept whole.
+      // A remark in brackets is kept whole, with the brackets inside it.
       let mut close = i
-      while close < n - 1 && chars[close] != ')' {
+      let mut depth = 0
+      while close < n - 1 {
+        if chars[close] == '(' {
+          depth += 1
+        } else if chars[close] == ')' {
+          depth -= 1
+        }
+        if depth == 0 {
+          break
+        }
         close += 1
       }
       builder.put_name(pending, Rest)
@@ -395,13 +495,17 @@ pub fn parse_detail(text : StringView) -> Detail {
     }
     if bare_number_at(chars, i) is Some(end) {
       builder.put_name(pending, Room)
-      builder.put_bare(chars[i:end])
+      builder.put_bare(
+        chars[i:end],
+        more=chars[end:].iter().any(c => is_han(c) || is_ascii_digit(c)),
+      )
       i = end
       start = i
       continue
     }
     if is_detail_gap(c) || c == '-' {
-      builder.put_name(pending, Rest)
+      // A name may be separated from its building: 银河SOHO A座.
+      builder.put_name(pending, slot_after_gap(chars, i))
       builder.last = None
       i += 1
       start = i
@@ -410,17 +514,37 @@ pub fn parse_detail(text : StringView) -> Detail {
     if is_ascii_digit(c) || is_ascii_letter(c) {
       // Letters and digits that are no number here are part of a name,
       // as in SOHO现代城 or 798艺术区.
-      i = alnum_end(chars, i, joined=false)
+      // A number may still begin where the letters end: SOHO5号楼.
+      if is_ascii_letter(c) {
+        while i < n && is_ascii_letter(chars[i]) {
+          i += 1
+        }
+      } else {
+        i = alnum_end(chars, i, joined=false)
+      }
       continue
     }
     match ending_at(chars, i) {
       Some(ending) => {
         let stem = i - start
         let next = i + ending.chars.length()
-        let extends = stem == 0 && builder.last == Some(ending.slot)
+        let extends = stem == 0 &&
+          ending.slot is (Road | Premise | Area) &&
+          builder.last == Some(ending.slot)
         let fits = stem >= ending.min_stem &&
           (!ending.closed || name_stops_at(chars, next))
-        if (fits || extends) && !runs_on(chars, ending, stem, next) {
+        let renames = stem == 0 &&
+          ending.chars.length() >= 2 &&
+          ending.slot is (Township | Village) &&
+          builder.last == Some(Road) &&
+          !builder.has(ending.slot) &&
+          !builder.has(Number)
+        if renames {
+          // 新街口街道: what read as a road is the name of the township.
+          let road = builder.take(Road)
+          builder.append(ending.slot, "\{road}\{text_of(chars[start:next])}")
+          start = next
+        } else if (fits || extends) && !runs_on(chars, ending, stem, next) {
           builder.put_ending(ending.slot, text_of(chars[start:next]))
           start = next
         }
@@ -431,6 +555,24 @@ pub fn parse_detail(text : StringView) -> Detail {
   }
   builder.put_name(chars[start:n], Rest)
   builder.finish()
+}
+
+///|
+/// Makes room for a second named place: the one named before the road
+/// gives way to the one after it and becomes the area.
+fn Builder::yield_premise(self : Builder) -> Unit {
+  let inside = self.has(Building) ||
+    self.has(Unit) ||
+    self.has(Floor) ||
+    self.has(Room)
+  if !self.premise_leads || self.last == Some(Premise) || inside {
+    return
+  }
+  let leading = self.take(Premise)
+  self.premise_leads = false
+  let last = self.last
+  self.put(if self.has(Area) { Rest } else { Area }, leading)
+  self.last = last
 }
 
 ///|
@@ -446,21 +588,8 @@ fn Builder::put_ending(self : Builder, slot : Slot, text : String) -> Unit {
     Village => self.has(Number) || self.has(Building)
     _ => false
   }
-  let inside = self.has(Building) ||
-    self.has(Unit) ||
-    self.has(Floor) ||
-    self.has(Room)
-  if slot == Premise &&
-    self.premise_leads &&
-    self.last != Some(Premise) &&
-    !inside {
-    // The place named before the road gives way to the one after it.
-    let leading = self.values[Premise.index()]
-    self.values[Premise.index()] = ""
-    self.premise_leads = false
-    let last = self.last
-    self.put(if self.has(Area) { Rest } else { Area }, leading)
-    self.last = last
+  if slot == Premise {
+    self.yield_premise()
   }
   self.put(if late && self.last != Some(slot) { Rest } else { slot }, text)
 }

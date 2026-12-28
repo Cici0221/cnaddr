@@ -60,7 +60,7 @@ fn endings(
 
 ///|
 const PREMISE_WORDS : String =
-  #|小区|花园|花苑|花城|大厦|广场|公寓|家园|新村|新苑|中心|大楼|写字楼|商务楼|综合楼|办公楼|教学楼|宿舍楼|门诊楼|航站楼|科技园|产业园|工业园|创业园|软件园|大酒店|酒店|宾馆|医院|卫生院|学校|大学|学院|中学|小学|幼儿园|公馆|山庄|别墅|名苑|雅苑|名邸|华庭|豪庭|市场|商场|商城|百货|超市|大院|宿舍|公司|银行|营业厅|营业部|驿站|服务站|派出所|政府|委员会|管委会|图书馆|体育馆|博物馆|火车站|汽车站|地铁站|客运站|加油站|研究院|研究所|专卖店|旗舰店|基地|码头|机场|公园
+  #|小区|花园|花苑|花城|大厦|广场|公寓|家园|新村|新苑|中心|大楼|写字楼|商务楼|综合楼|办公楼|教学楼|宿舍楼|门诊楼|航站楼|科技园|产业园|工业园|创业园|软件园|大酒店|酒店|宾馆|医院|卫生院|学校|大学|学院|中学|小学|幼儿园|公馆|山庄|别墅|名苑|雅苑|名邸|华庭|豪庭|市场|商场|商城|百货|超市|大院|宿舍|公司|银行|营业厅|营业部|驿站|服务站|派出所|政府|委员会|管委会|图书馆|体育馆|博物馆|火车站|汽车站|地铁站|客运站|加油站|研究院|研究所|专卖店|旗舰店|基地|码头|机场|公园|天街
 
 ///|
 /// Parts of a town that are no administrative region: development zones,
@@ -83,6 +83,13 @@ let name_endings : Array[Ending] = {
     // 和平里 and 东四十条 are neighbourhoods that take house numbers.
     ..endings("道|里", Road, 2, true),
     ..endings("条", Road, 3, true),
+    // Ring roads: 西二环38号.
+    ..endings(
+      "一环|二环|三环|四环|五环|六环|中环|内环|外环",
+      Road,
+      0,
+      true,
+    ),
     ..endings(AREA_WORDS, Area, 1, false),
     // These are also used alone, as in 高新区科学大道169号.
     ..endings("高新区|经开区|开发区|工业区", Area, 0, false),
@@ -115,12 +122,17 @@ fn word_at(chars : Array[Char], at : Int32, word : Array[Char]) -> Bool {
 fn ending_at(chars : Array[Char], at : Int32) -> Ending? {
   for ending in name_endings {
     if word_at(chars, at, ending.chars) {
-      if ending.chars is ['城'] &&
-        at + 1 < chars.length() &&
-        chars[at + 1] == '市' {
-        return None
+      let before = if at > 0 { chars[at - 1] } else { ' ' }
+      let after = if at + 1 < chars.length() { chars[at + 1] } else { ' ' }
+      let inside_word = match ending.chars {
+        ['城'] => after == '市'
+        // 城乡贸易中心
+        ['乡'] => before == '城'
+        // 梦想小镇 is an office park and 景德镇 a city.
+        ['镇'] => before is ('小' | '德')
+        _ => false
       }
-      return Some(ending)
+      return if inside_word { None } else { Some(ending) }
     }
   }
   None
@@ -138,7 +150,7 @@ fn is_ascii_digit(c : Char) -> Bool {
 
 ///|
 fn is_numeral(c : Char) -> Bool {
-  is_chinese_numeral(c) || c is ('零' | '两' | '百')
+  is_chinese_numeral(c) || c is ('零' | '〇' | '两' | '百' | '廿')
 }
 
 ///|
@@ -159,6 +171,11 @@ fn is_detail_gap(c : Char) -> Bool {
 let counting_words : Array[(Array[Char], Slot)] = [
   ("号写字楼", Building),
   ("号厂房", Building),
+  ("号宿舍楼", Building),
+  ("号教学楼", Building),
+  ("号公寓楼", Building),
+  ("号办公楼", Building),
+  ("号商务楼", Building),
   ("号栋", Building),
   ("号楼", Building),
   ("号院", Number),
@@ -169,12 +186,11 @@ let counting_words : Array[(Array[Char], Slot)] = [
   ("栋", Building),
   ("幢", Building),
   ("座", Building),
+  ("塔楼", Building),
   ("塔", Building),
   ("#", Building),
   ("楼", Floor),
   ("层", Floor),
-  ("F", Floor),
-  ("f", Floor),
   ("室", Room),
   ("房", Room),
   ("户", Room),

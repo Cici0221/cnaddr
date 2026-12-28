@@ -158,14 +158,16 @@ fn main {
     value : Json,
     address : @cnaddr.Address,
   ) => {
-    let parts = address.structure()
     if json && structure {
-      let both : Json = { "result": value, "structure": ToJson::to_json(parts) }
+      let both : Json = {
+        "result": value,
+        "structure": ToJson::to_json(address.structure()),
+      }
       println(both.stringify())
     } else if json {
       println(value.stringify())
     } else if structure {
-      println("\{line}\t\{render_structure(parts)}")
+      println("\{line}\t\{render_structure(address.structure())}")
     } else {
       println(line)
     }

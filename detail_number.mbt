@@ -13,15 +13,20 @@ priv enum Digits {
 ///|
 /// The end of a run of ASCII letters and digits starting at `at`, with
 /// hyphens kept when `joined` is set and digits stand on both sides.
-fn alnum_end(chars : Array[Char], at : Int32, joined~ : Bool) -> Int32 {
-  let n = chars.length()
+fn alnum_end(
+  chars : Array[Char],
+  at : Int32,
+  joined~ : Bool,
+  limit~ : Int32 = 1 << 30,
+) -> Int32 {
+  let n = if chars.length() - at > limit { at + limit } else { chars.length() }
   let mut i = at
   while i < n {
     let c = chars[i]
     if is_ascii_digit(c) || is_ascii_letter(c) {
       i += 1
     } else if joined &&
-      c == '-' &&
+      c is ('-' | '~' | '.') &&
       i > at &&
       is_ascii_digit(chars[i - 1]) &&
       i + 1 < n &&
@@ -35,6 +40,11 @@ fn alnum_end(chars : Array[Char], at : Int32, joined~ : Bool) -> Int32 {
 }
 
 ///|
+/// No number in an address is this long. Longer runs of digits are left
+/// alone, which also keeps reading them from taking quadratic time.
+const LONGEST_NUMBER : Int32 = 24
+
+///|
 /// The body of a number starting at `at`: its end and what it is written
 /// with. Letters alone count only when there are one or two of them, so
 /// that the A of A座 is a number and SOHO is not.
@@ -45,7 +55,10 @@ fn number_body_at(chars : Array[Char], at : Int32) -> (Int32, Digits)? {
   }
   let c = chars[at]
   if is_ascii_digit(c) || is_ascii_letter(c) {
-    let end = alnum_end(chars, at, joined=true)
+    let end = alnum_end(chars, at, joined=true, limit=LONGEST_NUMBER)
+    if end - at >= LONGEST_NUMBER {
+      return None
+    }
     let has_digit = chars[at:end].iter().any(is_ascii_digit)
     if has_digit {
       let letters = chars[at:end].iter().filter(is_ascii_letter).count()
@@ -55,10 +68,10 @@ fn number_body_at(chars : Array[Char], at : Int32) -> (Int32, Digits)? {
   }
   if is_numeral(c) {
     let mut end = at
-    while end < n && is_numeral(chars[end]) {
+    while end < n && end - at < LONGEST_NUMBER && is_numeral(chars[end]) {
       end += 1
     }
-    return Some((end, Chinese))
+    return if end - at < LONGEST_NUMBER { Some((end, Chinese)) } else { None }
   }
   None
 }
@@ -78,17 +91,15 @@ fn accepts(word : Array[Char], digits : Digits) -> Bool {
       | ['区']
       | ['单', '元']
       | ['楼']
+      | ['层']
+      | ['塔']
+      | ['塔', '楼']
+      | ['期']
+      | ['室']
+      | ['房']
       | ['户'])
     Chinese =>
-      !(word
-      is (['房']
-      | ['户']
-      | ['门']
-      | ['F']
-      | ['f']
-      | ['巷']
-      | ['#']
-      | ['#', '楼']))
+      !(word is (['房'] | ['户'] | ['门'] | ['巷'] | ['#'] | ['#', '楼']))
   }
 }
 
@@ -98,14 +109,20 @@ fn unit_follows(chars : Array[Char], at : Int32) -> Bool {
   guard number_body_at(chars, at) is Some((end, Arabic | Chinese)) else {
     return false
   }
-  word_at(chars, end, ['单', '元']) || word_at(chars, end, ['门'])
+  // 45楼4501单元 is a suite on the 45th floor of a tower.
+  end - at <= 2 &&
+  (word_at(chars, end, ['单', '元']) || word_at(chars, end, ['门']))
 }
 
 ///|
 /// A number with its counting word at `at`, such as 461号, 58号楼, A座,
 /// 三单元, 甲6号, 第3栋, 附2号, -1楼 or 地下一层: the field it belongs to
 /// and where it ends.
-fn counted_at(chars : Array[Char], at : Int32) -> (Slot, Int32)? {
+fn counted_at(
+  chars : Array[Char],
+  at : Int32,
+  deep~ : Bool = true,
+) -> (Slot, Int32)? {
   let n = chars.length()
   if at >= n {
     return None
@@ -118,6 +135,12 @@ fn counted_at(chars : Array[Char], at : Int32) -> (Slot, Int32)? {
     '地' if at + 1 < n && chars[at + 1] == '下' => (at + 2, true)
     _ => (at, false)
   }
+  // 25F is a floor, though F could be part of a room number elsewhere;
+  // so are -1F, 负1F and B1F.
+  if (body_start == at || underground) &&
+    floor_with_letter_at(chars, body_start) is Some(end) {
+    return Some((Floor, end))
+  }
   guard number_body_at(chars, body_start) is Some((body_end, digits)) else {
     return None
   }
@@ -127,16 +150,13 @@ fn counted_at(chars : Array[Char], at : Int32) -> (Slot, Int32)? {
   if chars[at] == '-' && digits != Arabic {
     return None
   }
-  // 25F is a floor, though F could be part of a room number elsewhere.
-  if body_start == at && floor_with_letter_at(chars, at) is Some(end) {
-    return Some((Floor, end))
-  }
   // 2附1号 is one house number.
-  if digits == Arabic &&
+  if deep &&
+    digits == Arabic &&
     !underground &&
     body_end < n &&
     chars[body_end] == '附' &&
-    counted_at(chars, body_end) is Some((Number, end)) {
+    counted_at(chars, body_end, deep=false) is Some((Number, end)) {
     return Some((Number, end))
   }
   for pair in counting_words {
@@ -159,11 +179,6 @@ fn counted_at(chars : Array[Char], at : Int32) -> (Slot, Int32)? {
       ) {
       return None
     }
-    if word is (['F'] | ['f']) &&
-      end < n &&
-      (is_ascii_letter(chars[end]) || is_ascii_digit(chars[end])) {
-      return None
-    }
     if word is ['门'] && end < n && is_han(chars[end]) {
       return None
     }
@@ -173,7 +188,7 @@ fn counted_at(chars : Array[Char], at : Int32) -> (Slot, Int32)? {
       (
         digits == Letters ||
         unit_follows(chars, end) ||
-        counted_at(chars, end) is Some((Floor, _))
+        (deep && counted_at(chars, end, deep=false) is Some((Floor, _)))
       ) {
       return Some((Building, end))
     }
@@ -186,11 +201,29 @@ fn counted_at(chars : Array[Char], at : Int32) -> (Slot, Int32)? {
 /// Digits followed by F, as in 25F, when nothing else is glued on.
 fn floor_with_letter_at(chars : Array[Char], at : Int32) -> Int32? {
   let n = chars.length()
-  let mut end = at
+  // B1F is the first floor below ground.
+  let first = if at + 1 < n &&
+    chars[at] is ('B' | 'b') &&
+    is_ascii_digit(chars[at + 1]) {
+    at + 1
+  } else {
+    at
+  }
+  let mut end = first
   while end < n && is_ascii_digit(chars[end]) {
     end += 1
   }
-  if end == at || end >= n || !(chars[end] is ('F' | 'f')) {
+  // 8-13F is a range of floors.
+  if end > first &&
+    end + 1 < n &&
+    chars[end] is ('-' | '~') &&
+    is_ascii_digit(chars[end + 1]) {
+    end += 1
+    while end < n && is_ascii_digit(chars[end]) {
+      end += 1
+    }
+  }
+  if end == first || end >= n || !(chars[end] is ('F' | 'f')) {
     return None
   }
   let after = end + 1
@@ -227,7 +260,15 @@ fn wing_at(chars : Array[Char], at : Int32) -> Int32? {
 /// a gap, so that the 798 of 798艺术区 stays part of the name.
 fn bare_number_at(chars : Array[Char], at : Int32) -> Int32? {
   guard number_body_at(chars, at) is Some((end, Arabic)) else { return None }
-  if end >= chars.length() || is_detail_gap(chars[end]) || chars[end] == '(' {
+  let n = chars.length()
+  if end >= n || chars[end] == '(' {
+    return Some(end)
+  }
+  // In 3、4层 the 3 is a floor like the 4, not a room.
+  if chars[end] == '、' && counted_at(chars, end + 1, deep=false) is Some(_) {
+    return None
+  }
+  if is_detail_gap(chars[end]) {
     Some(end)
   } else {
     None

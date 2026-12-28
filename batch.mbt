@@ -173,11 +173,13 @@ fn read_entry(
   let contact = if contacts {
     parse_contact(text, hints~, gazetteer~)
   } else {
+    let address = parse(text, hints~, gazetteer~)
     {
       name: None,
       phones: [],
       postcode: None,
-      address: parse(text, hints~, gazetteer~),
+      before: text_before(text, address),
+      address,
     }
   }
   let issues = issues_of(contact.address)

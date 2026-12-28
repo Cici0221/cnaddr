@@ -1,5 +1,6 @@
 import { parse, parse_contact, successors, report, csv, outline, check, shipping_rows } from "./cnaddr.js";
 import { workbook, worksheet } from "./xlsx.js";
+import { $, el, svg, number, share } from "./dom.js";
 
 const examples = [
   ["旧地名", "重庆市开县人民路1号", ""],
@@ -15,15 +16,8 @@ const examples = [
   ["带标签的收货信息", "收货人：李雷\n手机号码：13912345678\n所在地区：广东省深圳市南山区\n详细地址：科技园南区1栋", "contact"],
 ];
 
-const $ = (id) => document.getElementById(id);
 const levels = [["province", "省"], ["city", "市"], ["county", "区县"], ["town", "乡镇"]];
 
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
-  for (const child of children) node.append(child);
-  return node;
-}
 
 // Positions are UTF-16 offsets, which is how JavaScript indexes strings.
 function highlighted(text, mentions) {
@@ -122,15 +116,6 @@ function lookupCode() {
 
 // ---- Many addresses at once ----
 
-const SVG = "http://www.w3.org/2000/svg";
-function svg(tag, attrs = {}, ...children) {
-  const node = document.createElementNS(SVG, tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
-  for (const child of children) node.append(child);
-  return node;
-}
-const number = (n) => n.toLocaleString("zh-CN");
-const share = (part, whole) => whole ? `${(part * 100 / whole).toFixed(1)}%` : "0%";
 
 // Longitude 73–135.5 and latitude 17.5–54 cover the country; at these
 // latitudes a degree of longitude is about four fifths of one of latitude.
@@ -281,7 +266,7 @@ function fail(message, target = "report") {
 
 // The lines being worked on, blank where one was removed so that the
 // others keep their numbers, and what the user said needs no change.
-const parcels = { lines: [], accepted: new Set(), all: false, copies: new Map(), rules: new Map(), showRules: false };
+const parcels = { lines: [], accepted: new Set(), all: false, copies: new Map(), shared: new Map(), rules: new Map(), showRules: false };
 const SHOWN = 20;
 // What each issue asks of the person, in plain words.
 const asks = {
@@ -304,7 +289,7 @@ const kinds = [
   ["电话可疑", "有一串像手机号的数字，但位数不对，多半是少抄或多抄了一位。", "stop"],
   ["缺电话", "没有找到电话，快递员联系不上收件人。", "stop"],
   ["缺姓名", "没有找到收件人姓名。", "stop"],
-  ["有没用上的数字", "这一行还有数字没归到电话、邮编或地址里，可能是写在城市前面的楼号、订单号，或者第二个写错的电话。导出的地址里不会带上它，请对着原文看一眼。", "check"],
+  ["有没用上的数字", "这一行还有数字没归到电话、邮编或地址里，可能是写在城市前面的楼号、订单号，或者第二个写错的电话。写在地址前面的会放进发货表的备注，不在“详细地址”里；楼号最好挪到地址后面。", "check"],
   ["有歧义", "这个名称不止一个地方在用，比如好几个城市都有鼓楼区。点一下是哪一个。", "check"],
   ["缺区县", "只认到省或市，没有写到区县，分拣时容易走错。", "check"],
   ["缺详细地址", "只有省市区，后面没有路名和门牌，送不到门口。", "check"],
@@ -312,7 +297,8 @@ const kinds = [
   ["要补运费", "按你定的规则，这个省要补运费。发货表的备注里会一直写着“要补运费”，方便你按它收钱。", "check"],
 ];
 const keyOf = (label, text) => `${label}|${text}`;
-const groupKey = (group) => "同一单|" + group.map((entry) => entry.text).sort().join("\n");
+// The answer holds for these lines, however their text is corrected later.
+const groupKey = (group) => "同一单|" + group.map((entry) => entry.line).sort((a, b) => a - b).join(",");
 
 function button(label, action, kind = "") {
   const node = el("button", { type: "button", class: kind }, label);
@@ -323,7 +309,10 @@ function button(label, action, kind = "") {
 function setLine(line, text) {
   // A parcel that holds several orders is counted by its line, which
   // stays the same however the text is corrected; only removing it ends it.
-  if (!text) parcels.copies.delete(line);
+  if (!text) {
+    parcels.copies.delete(line);
+    parcels.shared.delete(line);
+  }
   parcels.lines[line - 1] = text;
   showTodo();
 }
@@ -339,7 +328,8 @@ function download(blob, name) {
 // The rows for the courier, the header first, as the user left them.
 function shippingRows() {
   const copies = [...parcels.copies].map(([line, count]) => `${count}\t${line}`).join("\n");
-  return JSON.parse(shipping_rows([...parcels.accepted].join("\n"), copies));
+  const extras = [...parcels.shared].map(([line, { names, notes }]) => `${line}\t${names.join("、")}\t${notes.join(" ")}`).join("\n");
+  return JSON.parse(shipping_rows([...parcels.accepted].join("\n"), copies, extras));
 }
 
 const exportsOffered = [
@@ -436,6 +426,8 @@ function todoItem(entry, label) {
   const box = el("div", { class: "item" }, el("span", { class: "no", title: `第 ${entry.line} 行` }, lineNo(entry.line)),
     el("div", { class: "said" }, entry.text));
   if (entry.result) box.append(el("div", { class: "read" }, entry.result));
+  const merged = parcels.copies.get(entry.line) ?? 1;
+  if (merged > 1) box.append(el("div", { class: "also" }, `这一行是合并的 ${merged} 份，删掉会一起删。`));
   const also = issues.filter((other) => other !== label);
   if (also.length) box.append(el("div", { class: "also" }, `同时：${also.join("、")}`));
   const actions = el("div", { class: "actions" });
@@ -503,26 +495,50 @@ function duplicateItem(group) {
   for (const entry of group) {
     box.append(el("div", { class: "said" }, el("span", { class: "no" }, lineNo(entry.line)), entry.text));
   }
-  const names = new Set(group.map((entry) => entry.name).filter(Boolean));
-  if (names.size > 1) box.append(el("div", { class: "also" }, `姓名不一样（${[...names].join("、")}），合并或只留一条都会只剩第一条的姓名。`));
+  // Several people behind one phone and one address are not one order
+  // entered twice; they can still share a parcel, and the table then
+  // says whose orders are in it.
+  const sharedOf = (entry) => parcels.shared.get(entry.line) ?? { names: [], notes: [] };
+  const names = [...new Set(group.flatMap((entry) => [entry.name, ...sharedOf(entry).names]).filter(Boolean))];
+  const several = names.length > 1;
+  // The parcel goes under the first line that names a recipient.
+  const keeper = group.find((entry) => entry.name) ?? group[0];
+  const dropped = group.filter((entry) => entry !== keeper);
+  const holdsMore = group.some((entry) => (parcels.copies.get(entry.line) ?? 1) > 1 || parcels.shared.has(entry.line));
+  const remove = (entry) => {
+    parcels.copies.delete(entry.line);
+    parcels.shared.delete(entry.line);
+    parcels.lines[entry.line - 1] = "";
+  };
+  const merge = () => {
+    const total = copiesOf(group);
+    const kept = sharedOf(keeper);
+    const others = new Set(kept.names);
+    const notes = new Set(kept.notes);
+    for (const entry of dropped) {
+      const had = sharedOf(entry);
+      for (const name of [entry.name, ...had.names]) if (name && name !== keeper.name) others.add(name);
+      // What the other line said before its address would go with the line.
+      for (const note of [entry.leftover, ...had.notes]) if (note && note !== keeper.leftover) notes.add(note);
+      remove(entry);
+    }
+    parcels.copies.set(keeper.line, total);
+    if (others.size || notes.size) parcels.shared.set(keeper.line, { names: [...others], notes: [...notes] });
+    showTodo();
+  };
+  for (const entry of group) {
+    const count = parcels.copies.get(entry.line) ?? 1;
+    const had = sharedOf(entry);
+    if (count > 1) box.append(el("div", { class: "also" }, `${lineNo(entry.line)} 已经是合并的 ${count} 份${had.names.length ? `，含${had.names.join("、")}的` : ""}。`));
+  }
+  if (several) {
+    box.append(el("div", { class: "also" }, `名字不一样：${names.join("、")}。合成一个包裹的话，收件人写${keeper.name || names[0]}，备注里注明含另外几位的。`));
+  }
   box.append(el("div", { class: "actions" },
-    button(`合成一个包裹（${copiesOf(group)} 份）`, () => {
-      const total = copiesOf(group);
-      for (const entry of group.slice(1)) {
-        parcels.copies.delete(entry.line);
-        parcels.lines[entry.line - 1] = "";
-      }
-      parcels.copies.set(group[0].line, total);
-      showTodo();
-    }),
-    button("是重复，只留第一条", () => {
-      for (const entry of group.slice(1)) {
-        parcels.copies.delete(entry.line);
-        parcels.lines[entry.line - 1] = "";
-      }
-      showTodo();
-    }),
-    button("不是，都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
+    button(`合成一个包裹（${copiesOf(group)} 份）`, merge),
+    // Keeping one line throws the others away, which is only right when they say the same.
+    ...(several || holdsMore ? [] : [button("是重复，只留第一条", () => { for (const entry of group.slice(1)) remove(entry); showTodo(); })]),
+    button(several ? "分开发" : "不是，都要发", () => { parcels.accepted.add(groupKey(group)); showTodo(); }, "quiet")));
   return box;
 }
 
@@ -547,13 +563,14 @@ function showTodo() {
     clearTimeout(parcels.writing);
     parcels.writing = setTimeout(() => { if (parcels.lines.length) $("batch").value = text; }, 300);
     const rules = [...parcels.rules].map(([province, label]) => `${province}=${label}`).join("\n");
-    data = JSON.parse(check(text, $("batch-towns").checked, $("batch-contacts").checked, rules));
+    data = JSON.parse(check(text, $("batch-towns").checked, $("batch-contacts").checked, rules, [...parcels.accepted].join("\n")));
   } catch (error) {
     fail("这批内容没有处理成功。如果特别多，可以分几次试。", "todo");
     return;
   }
   target.replaceChildren();
   if (!data.total) {
+    $("loaded").hidden = true;
     $("status").replaceChildren();
     target.append(el("div", { class: "guide" }, "没有读到内容。每行写一条收货信息。"));
     return;
@@ -573,8 +590,11 @@ function showTodo() {
   const groups = data.duplicates.filter((group) => !parcels.accepted.has(groupKey(group)));
   for (const group of groups) for (const entry of group) open.add(entry.line);
   if (groups.length) {
-    first = () => focusCard("这几条像是同一单，录了两次？",
-      "电话和地址都一样。同一个人下了两单就合成一个包裹，录重了就只留一条。", duplicateItem(groups[0]));
+    const names = new Set(groups[0].flatMap((entry) => [entry.name, ...(parcels.shared.get(entry.line)?.names ?? [])]).filter(Boolean));
+    first = () => names.size > 1
+      ? focusCard("这几位用同一个电话和地址，一起发吗？", "要一起发就合成一个包裹，各发各的就分开。", duplicateItem(groups[0]))
+      : focusCard("这几条像是同一单，录了两次？",
+        "电话和地址都一样。同一个人下了两单就合成一个包裹，录重了就只留一条。", duplicateItem(groups[0]));
     sections.unshift(duplicateSection(groups));
   }
 
@@ -609,7 +629,7 @@ function showTodo() {
     target.append(el("div", { class: "card finish" }, el("h3", {}, "可以发货了"),
       el("p", {}, "表格里收件人、电话、省、市、区县、详细地址、份数各占一列，最后一列是原文，方便核对。"),
       el("div", { class: "actions" }, save("primary", 0), save("", 1), save("quiet", 2)),
-      el("p", { class: "fine" }, "“快递100 批量寄件模板”是照快递100 官网公开的模板排的列，应该可以在它的批量寄件页上传，但我们还没有实际传过。这份文件没有“原文”一列，写在地址前面的话（比如“放门卫”）不会带上，请对照第一个表格。")));
+      el("p", { class: "fine" }, "“快递100 批量寄件模板”是照快递100 官网公开的模板排的列，应该可以在它的批量寄件页上传，但我们还没有实际传过。写在地址前面的话（比如“放门卫”）在两份表格里都放进了备注。")));
   } else if (parcels.all) {
     target.append(...sections);
   } else {
@@ -624,6 +644,7 @@ function forgetParcels(note = "") {
   parcels.lines = [];
   parcels.accepted = new Set();
   parcels.copies = new Map();
+  parcels.shared = new Map();
   $("main").classList.remove("working");
   $("loaded").hidden = true;
   $("status").replaceChildren();
@@ -634,6 +655,7 @@ function startCheck() {
   clearTimeout(parcels.writing);
   parcels.original = $("batch").value;
   parcels.copies = new Map();
+  parcels.shared = new Map();
   parcels.rules = loadRules();
   // A spreadsheet row arrives with tabs between its cells, and files
   // from old systems end their lines with a lone carriage return.

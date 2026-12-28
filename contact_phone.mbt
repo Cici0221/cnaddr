@@ -241,7 +241,10 @@ fn bare_phone_at(
     }
     // Only a code that is marked as one lets the area code drop its 0;
     // 863456789012 is an order number.
+    // What begins like a mobile number is one with a digit missing, not
+    // a landline in area 13.
     if chars.get(at) is Some('+' | '(') &&
+      !(chars[start:] is ['1', '3'..<='9', ..]) &&
       landline_at(chars, start, implied_zero=true) is Some(found) {
       return Some(found)
     }

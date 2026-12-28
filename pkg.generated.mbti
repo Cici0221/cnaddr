@@ -84,6 +84,7 @@ pub struct Contact {
   phones : Array[String]
   postcode : String?
   address : Address
+  before : String
 }
 pub fn Contact::phone(Self) -> String?
 
@@ -110,6 +111,7 @@ pub struct Entry {
   contact : Contact
   issues : Array[Issue]
 }
+pub fn Entry::leftover(Self) -> String
 
 pub struct Fix {
   region : Region

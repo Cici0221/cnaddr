@@ -16,6 +16,10 @@ pub struct Contact {
   /// count within the address parts joined together, not within the text
   /// that was passed in.
   address : Address
+  /// What the address parts say before the first place name, as "放门卫"
+  /// in "放门卫 杭州市西湖区文三路1号". It is not part of the address's
+  /// `detail`. Empty when no place name was recognized.
+  before : String
 }
 
 ///|
@@ -375,10 +379,23 @@ pub fn parse_contact(
       address_parts.push(part.chars)
     }
   }
+  let written = join_parts(address_parts)
+  let address = parse(written, hints~, gazetteer~)
   {
     name: name_at.map(i => String::from_iter(trim_name(parts[i].chars).iter())),
     phones,
     postcode: postcode_at.map(i => String::from_iter(parts[i].matched().iter())),
-    address: parse(join_parts(address_parts), hints~, gazetteer~),
+    before: text_before(written, address),
+    address,
+  }
+}
+
+///|
+/// What `written` says before the first name that `address` found in it.
+fn text_before(written : String, address : Address) -> String {
+  match address.mentions {
+    [first, ..] =>
+      written.clamped_view(start=0, end=first.start).trim().to_owned()
+    [] => ""
   }
 }

@@ -306,3 +306,150 @@ test "several orders in one parcel, and notes of the caller's own" {
     content="true",
   )
 }
+
+///|
+fn left(text : String, contacts~ : Bool) -> String {
+  one(text, contacts~).1.leftover()
+}
+
+///|
+test "what stands before the address goes into the notes" {
+  inspect(
+    left(
+      "放门卫 李四 13900139000 浙江省杭州市西湖区文三路2号",
+      contacts=true,
+    ),
+    content="放门卫",
+  )
+  inspect(
+    left(
+      "阳光花园3号楼 张三 138 0013 8000 杭州市西湖区文三路1号",
+      contacts=true,
+    ),
+    content="阳光花园3号楼",
+  )
+  // Names, labels, phone numbers and the postcode are in their own columns.
+  inspect(
+    left(
+      "收货人：陈晓燕 电话：13612345678 地址：广东省深圳市南山区科技园",
+      contacts=true,
+    ),
+    content="",
+  )
+  inspect(
+    left(
+      "李梅，139-1234-5678，310012，上海市徐汇区虹漕路461号",
+      contacts=true,
+    ),
+    content="",
+  )
+  inspect(
+    left(
+      "张三 +86 13800138000 杭州市西湖区文三路1号",
+      contacts=true,
+    ),
+    content="",
+  )
+  // After the address everything is the detail.
+  inspect(
+    left(
+      "杭州市西湖区文三路1号 放门卫 张三 13800138000",
+      contacts=true,
+    ),
+    content="",
+  )
+  inspect(left("放门口", contacts=true), content="")
+  inspect(
+    left("急件 朝阳区建国路89号", contacts=false),
+    content="急件",
+  )
+  let batch = @cnaddr.Batch::read(
+    ["放门卫 李四 13900139000 浙江省杭州市西湖区文三路2号"],
+    contacts=true,
+  )
+  inspect(batch.shipping_rows()[0][7], content="放门卫")
+}
+
+///|
+test "names and phones written without spaces stay out of the notes" {
+  let a = "杭州市西湖区文三路2号"
+  let lines = [
+    "张三13800138000 \{a}",
+    "收货人张三 13800138000 \{a}",
+    "收货人张三电话13800138000地址\{a}",
+    "电话13800138000 张三 \{a}",
+    "张三-13800138000-\{a}",
+    "张三 +8613800138000 \{a}",
+    "张三 0571-88888888转123 \{a}",
+    "邮编310012 张三 13800138000 \{a}",
+  ]
+  json_inspect(lines.map(line => left(line, contacts=true)), content=[
+    "", "", "", "", "", "", "", "",
+  ])
+  // A building that happens to be digits of the phone number is kept.
+  inspect(left("1-1 张三 13911112222 \{a}", contacts=true), content="1-1")
+  // A name that contains a place name does not end the search early.
+  inspect(
+    left(
+      "张杭州 13800138000 放门卫 杭州西湖区文三路2号",
+      contacts=true,
+    ),
+    content="放门卫",
+  )
+}
+
+///|
+test "numbers that cannot be called are suspicious" {
+  let issues = (text : String) => one(text).1.issues.map(issue => issue.label())
+  let a = "杭州市西湖区文三路2号"
+  for
+    number in [
+      "+86 1380013800", "12800138000", "13800138000000000", "0571-888888",
+    ] {
+    json_inspect(
+      issues("收货人：张三 电话：\{number} 地址：\{a}"),
+      content=["电话可疑"],
+    )
+  }
+  for number in ["13800138000", "0571-88888888", "4008001234", "95588"] {
+    json_inspect(
+      issues("收货人：张三 电话：\{number} 地址：\{a}"),
+      content=[],
+    )
+  }
+}
+
+///|
+test "a fix is not offered when it would move a place name into a note" {
+  let (batch, entry) = one(
+    "重庆火锅底料 张三 13800138000 重庆市开县建国路89号",
+  )
+  inspect(batch.modern(entry) is None, content="true")
+}
+
+///|
+test "parcels to different buildings written first are not the same" {
+  let a = "杭州市西湖区文三路1号"
+  let groups = (lines : Array[String], contacts : Bool) => {
+    @cnaddr.Batch::read(lines, contacts~).duplicates().length()
+  }
+  inspect(
+    groups(
+      ["张三 13800138000 12号楼 \{a}", "张三 13800138000 21号楼 \{a}"],
+      true,
+    ),
+    content="0",
+  )
+  inspect(
+    groups(
+      ["张三 13800138000 A座 \{a}", "张三 13800138000 B座 \{a}"],
+      true,
+    ),
+    content="0",
+  )
+  inspect(
+    groups(["A座 \{a}", "B座 \{a}", "三号楼 \{a}"], false),
+    content="0",
+  )
+  inspect(groups(["A座 \{a}", "a座 \{a}"], false), content="1")
+}

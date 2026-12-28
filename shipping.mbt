@@ -24,11 +24,33 @@ fn is_broken_mobile(digits : ArrayView[Char]) -> Bool {
 }
 
 ///|
-/// Whether a number that was taken as a phone number, such as one under
-/// the label 电话, is a mobile number with digits missing or too many.
+/// The fewest and the most digits of a landline number after its area code.
+const SUBSCRIBER_MIN : Int32 = 7
+
+///|
+const SUBSCRIBER_MAX : Int32 = 8
+
+///|
+/// Whether a number that was taken as a phone number is none that can be
+/// called. Under the label 电话 anything with digits is kept as written,
+/// so "1380013800" and "0571-888888" arrive here too. A mobile number, a
+/// landline with seven or eight digits after its area code, a 400 or 800
+/// number and a short code of up to six digits are in order.
 fn is_suspicious(number : String) -> Bool {
-  !is_mobile(number) &&
-  is_broken_mobile(number.iter().filter(is_ascii_digit).collect())
+  if is_mobile(number) {
+    return false
+  }
+  let digits : Array[Char] = number.iter().filter(is_ascii_digit).collect()
+  match number.split("-").map(part => part.to_owned()).collect() {
+    [_] =>
+      !(digits.length() <= 6 ||
+      (digits is ['4' | '8', '0', '0', ..] && digits.length() == 10))
+    [area, subscriber, ..] =>
+      !(area.has_prefix("0") &&
+      subscriber.length() >= SUBSCRIBER_MIN &&
+      subscriber.length() <= SUBSCRIBER_MAX)
+    [] => true
+  }
 }
 
 ///|
@@ -127,6 +149,28 @@ fn index_of(chars : Array[Char], word : Array[Char], from : Int32) -> Int32? {
 }
 
 ///|
+/// The fewest digits in a row that are a phone number and not a house
+/// number.
+const PHONE_RUN : Int32 = 7
+
+///|
+/// Whether text between two place names holds the recipient's name or a
+/// run of digits as long as a phone number.
+fn crosses_parts(between : String, contact : Contact) -> Bool {
+  if contact.name is Some(name) && between.contains(name) {
+    return true
+  }
+  let mut run = 0
+  for c in between {
+    run = if is_ascii_digit(to_half_width(c)) { run + 1 } else { 0 }
+    if run >= PHONE_RUN {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// The line of the entry with the names of its address taken out and the
 /// full name of `region` put where the first of them stood. Everything
 /// else stays as written. `None` when the names cannot be found in the
@@ -139,7 +183,14 @@ fn with_region(entry : Entry, region : Region) -> String? {
   for mention in entry.contact.address.mentions {
     let word = mention.text.to_array()
     guard index_of(chars, word, at) is Some(found) else { return None }
-    out.write_string(text_of(chars[at:found]))
+    let between = text_of(chars[at:found])
+    // The recipient or a phone number between two names means they stand
+    // in different parts of the line: the first is in a note, as 重庆 in
+    // "重庆火锅底料 张三 13800138000 重庆市开县…", and must stay there.
+    if placed && crosses_parts(between, entry.contact) {
+      return None
+    }
+    out.write_string(between)
     if !placed {
       out.write_string(region.full_name())
       placed = true
@@ -183,7 +234,11 @@ fn Batch::fix(
     Some(found) => found.belongs_to(region)
     None => false
   }
-  if line != entry.text && same_people && there && settled(again) {
+  // The names moved or changed; what follows them must read as before,
+  // or a name was put where a note stood.
+  let same_rest = again.contact.address.detail == entry.contact.address.detail &&
+    again.contact.before == entry.contact.before
+  if line != entry.text && same_people && same_rest && there && settled(again) {
     Some({ region, line, })
   } else {
     None
@@ -232,17 +287,17 @@ pub fn Batch::modern(self : Batch, entry : Entry) -> Fix? {
 
 ///|
 /// What makes two entries the same parcel: who it goes to, by phone or
-/// else by name, and where, down to the township and to any number
-/// written outside the address. `None` when the entry says too little: an
-/// address too vague to compare, or delivery details without a name and
-/// without a phone.
+/// else by name, and where, down to the township and to what is written
+/// before the address, such as a building. `None` when the entry says too
+/// little: an address too vague to compare, or delivery details without a
+/// name and without a phone.
 fn Batch::parcel_key(self : Batch, entry : Entry) -> String? {
   let contact = entry.contact
   let address = contact.address
   guard place_key(address) is Some(_) && address.adcode() is Some(adcode) else {
     return None
   }
-  let place = "\{adcode}|\{plain_detail(address.detail)}"
+  let place = "\{adcode}|\{plain_detail(address.detail)}|\{plain_detail(contact.before)}"
   if self.contacts {
     let who = contact.phone().unwrap_or(contact.name.unwrap_or(""))
     if who == "" {
@@ -250,8 +305,6 @@ fn Batch::parcel_key(self : Batch, entry : Entry) -> String? {
     } else {
       Some("\{who}|\{place}|\{stray_digits(entry.text, contact)}")
     }
-  } else if leads_with_number(entry) {
-    None
   } else {
     Some(place)
   }
@@ -329,11 +382,11 @@ fn shipping_city(address : Address) -> String {
 /// when one was recognized.
 ///
 /// 份数 is what `copies` says for the entry, for a caller that has put
-/// several orders of one person into one parcel. 备注 names what is still
-/// wrong with the row, except the issues for which `waived` holds, and
-/// then whatever `notes` adds. The last column is the line as it was
-/// written, because text before the first place name is in no other
-/// column.
+/// several orders of one person into one parcel. 备注 begins with what
+/// the line says before its address that fits no other column (see
+/// `Entry::leftover`), then names what is still wrong with the row,
+/// except the issues for which `waived` holds, and then whatever `notes`
+/// adds. The last column is the line as it was written.
 pub fn Batch::shipping_rows(
   self : Batch,
   waived~ : (Entry, Issue) -> Bool = (_, _) => false,
@@ -355,7 +408,9 @@ pub fn Batch::shipping_rows(
       name(address.county),
       "\{name(address.town)}\{address.detail}",
       copies(entry).to_string(),
-      [..open, ..notes(entry)].join(" "),
+      [entry.leftover(), ..open, ..notes(entry)]
+      .filter(note => note != "")
+      .join(" "),
       entry.text,
     ]
   })
@@ -380,4 +435,24 @@ pub fn Batch::to_shipping_csv(
     out.write_char('\n')
   }
   out.to_string()
+}
+
+///|
+/// What the line says before its address that is in no column of the
+/// table: "放门卫" in "放门卫 李四 13900139000 杭州市西湖区文三路2号", or a
+/// building written before the city. The recipient, the phone numbers
+/// and the postcode are not part of it. Empty when there is nothing, and
+/// when the address was not recognized.
+///
+/// ```mbt check
+/// test {
+///   let batch = @cnaddr.Batch::read(
+///     ["3号楼放门卫，李四 139-0013-9000 杭州市西湖区文三路2号"],
+///     contacts=true,
+///   )
+///   inspect(batch.entries[0].leftover(), content="3号楼放门卫")
+/// }
+/// ```
+pub fn Entry::leftover(self : Entry) -> String {
+  self.contact.before
 }

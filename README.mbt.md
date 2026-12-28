@@ -285,6 +285,60 @@ test "take the detail apart" {
 
 拿测试数据里的 16,937 条真实地址（多数是公司地址）跑过一遍：没有一条丢字或重复；13,881 条（82.0%）全部文字都归进了某个字段，其余的有一部分留在 `rest`。这个数字只说明"归了类"，不等于"归对了"，这批地址没有人工标注的答案可以对照。
 
+### 一次看一堆地址
+
+单看一条地址，人自己就看得懂。`Batch` 处理的是几千上万条放在一起的情况：读进来之后可以统计、互相比较、挑出要人来看的。
+
+```mbt check
+///|
+test "read many addresses at once" {
+  let batch = @cnaddr.Batch::read([
+    "浙江省杭州市西湖区文三路1号", "杭州西湖区文三路 1 号",
+    "重庆市开县人民路1号", "重庆开州区人民路1号", "朝阳区建国路89号",
+    "上海市卢湾区淮海中路1号", "放门口谢谢",
+  ])
+  // 每条地址有哪些地方要留意。
+  inspect(batch.count(Unrecognized), content="1")
+  inspect(batch.count(Ambiguous), content="1")
+  inspect(batch.count(FormerName), content="2")
+  // 写法不同、其实是同一个地方的：第 1、2 行，第 3、4 行。
+  json_inspect(
+    batch.same_place().map(group => group.map(entry => entry.line)),
+    content=[[1, 2], [3, 4]],
+  )
+  // 还在用的旧地名，按用的条数排。
+  json_inspect(batch.former_names().map(pair => pair.0.name), content=[
+    "开县", "卢湾区",
+  ])
+  // 按省、市、区县或大区统计。
+  inspect(batch.tally(City)[0].0.name, content="杭州市")
+  inspect(batch.zones()[0].0, content="华东")
+}
+```
+
+`Batch` 能回答的问题：
+
+| 方法 | 回答什么 |
+|---|---|
+| `count(issue)`、`with_issue(issue)`、`clean()` | 有多少条认不出、有歧义、用了旧地名、没写到区县、没有详细地址；分别是哪些 |
+| `same_place()` | 哪些行写法不同，指的却是同一个地方 |
+| `repeats()` | 有多少行和前面一字不差 |
+| `former_names()` | 还在用哪些已经撤销的地名，各有多少条 |
+| `shared_phones()` | 哪些电话出现在不同的地址或姓名下（需要 `contacts=true`） |
+| `tally(level)`、`zones()` | 各省、市、区县有多少条；华东、华南等大区各有多少条 |
+| `hub()` | 只设一个仓库的话，放在哪个城市到所有地址的总距离最短，平均多远，最远的一条在哪 |
+| `to_csv()` | 整理成一张表：省、市、区县、代码、道路、门牌号、楼栋、房间各占一列 |
+
+几点说明：
+
+- **"同一个地方"怎么判断**：区县相同，并且详细地址去掉空格、标点、全半角差别之后一字不差。所以"开县人民路1号"和"开州区人民路 1 号"算同一处，"文三路1号"和"文三路一号"不算。只认到省或市的地址不参与比较。
+- **距离是直线距离**：`Region::distance_to` 按两个区划中心点之间的大圆距离算，单位公里，不是实际路程；任何一方没有自己的中心点（乡镇、2025 年新设的区）时返回 `None`。`hub()` 把这类区划放在它的上一级来估算，只写到省的地址不计入，所以它只是一个粗略的估计。中心点沿用 cpca 的表，原表没有注明坐标系。
+- **"同一个地方"不比较拿不准的**：有歧义的地址（单写"鼓楼区"）、地名前面还写着楼号的地址不参与；同一个区县里两个乡镇的同名道路算两处。
+- **导出的表格防公式**：以 `=`、`+`、`-`、`@` 开头的格子前面会加一个 `'`，免得被电子表格当成公式执行。
+- **北京、上海、天津、重庆**没有"市"这一级，按市统计时它们自己算一个城市。
+
+拿测试数据里的 16,937 条真实地址试：命令行 0.16 秒读完，找出 47 组写法不同的同一地址；用得最多的旧地名是江干区（2021 年撤销），有 100 条。
+
 ### 查区划代码
 
 ```mbt check
@@ -317,6 +371,9 @@ $ moon run cmd/main -- --file addresses.txt
 $ moon run cmd/main -- --contact "张三 13800138000 浙江省杭州市西湖区文三路1号"
 张三	13800138000	-	浙江省	杭州市	西湖区	330106	文三路1号
 
+$ moon run cmd/main -- --report --file addresses.txt    # 一份文字报告
+$ moon run cmd/main -- --csv --file addresses.txt       # 整理成表格
+
 $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 上海市	-	徐汇区	310104	虹漕路461号58号楼5楼	-	-	-	虹漕路	461号	-	58号楼	-	5楼	-	-
 ```
@@ -329,6 +386,8 @@ $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 | `extract(text, hints?)` | 找出文本里的所有地址，返回 `Array[Address]` |
 | `parse_contact(text, hints?)` | 把收货信息拆成姓名、电话、邮编和地址，返回 `Contact` |
 | `parse_detail(text)`、`Address::structure()` | 把详细地址拆成道路、门牌号、楼栋、房间等，返回 `Detail` |
+| `Batch::read(lines, contacts?, hints?)` | 一次读入多条地址，返回可以统计和比较的 `Batch` |
+| `Region::distance_to / location / zone` | 两个区划之间的直线距离、中心点、所属大区 |
 | `lookup(adcode)` | 按 2、4、6 或 12 位代码查现行的 `Region` |
 | `search(name)` | 一个名称、简称或旧名可能指的所有现行 `Region` |
 | `successors(adcode)` | 一个代码（含已撤销的）今天对应的区划，被拆分时有多个 |
@@ -385,18 +444,18 @@ $ moon run cmd/main -- --structure "徐汇区虹漕路461号58号楼5楼"
 ```
 $ moon run cmd/compare --release -- testdata/cpca_reference.tsv
 addresses: 16937
-same adcode: 16085 (94.97%)
+same adcode: 16089 (94.99%)
 
 only the reference finds a region: 270
-cnaddr is more specific: 192
+cnaddr is more specific: 191
 different place: 322
 only cnaddr finds a region: 41
-the reference is more specific: 27
+the reference is more specific: 24
 ```
 
 852 条不一致主要来自下面这些有意的设计。这个归类是抽样阅读后得出的，没有逐条核对，也没有独立的标准答案；其中既有 cnaddr 更准的，也有 cpca 更准的。
 
-**旧地名。** 这批地址里有两百多条写的是已撤销的区，如闸北区、萝岗区、卢湾区。cpca 的数据表里没有它们，只能认到市，或者完全认不出；cnaddr 给出静安区、黄埔区。"cnaddr 更细"的 192 条和"只有 cnaddr 认出"的 41 条大多是这种情况。
+**旧地名。** 这批地址里有两百多条写的是已撤销的区，如闸北区、萝岗区、卢湾区。cpca 的数据表里没有它们，只能认到市，或者完全认不出；cnaddr 给出静安区、黄埔区。"cnaddr 更细"的 191 条和"只有 cnaddr 认出"的 41 条大多是这种情况。
 
 **路名不当作城市。** cpca 把"南京西路 1266 号""中山北路 3185 号""延安西路 895 号"分别判给南京市、中山市、延安市。cnaddr 规定：去掉"省/市"后缀的简称，如果后面跟着"路、街、巷、大道、大街"（中间可以有方位词和序号），就是路名。"只有 cpca 认出"的 270 条里，抽样看到的大多属于这一类。
 
@@ -424,6 +483,7 @@ the reference is more specific: 27
 - 重名区的默认值来自一批较早的企业地址，偏向商业活动多的城市，也反映不了之后新设的区。
 - `parse_contact` 靠规则判断，已知认不好的情况：没有任何间隔、紧贴在地址后面的姓名（"…文三路1号张三"）；没有标签时不在常见姓氏表里的姓名和昵称；一段文字里只取一个姓名；带间隔号的姓名（"买买提·艾力"）没有标签时只在最前面才认；"电话1""Tel"这类标签写法不认；以"地址""邮编"开头的楼名会被当成标签；备注词的名单是人工列的，不在名单里的短词可能被当成姓名。地址里各识别出的名称的位置，是相对于拼接后的地址文字，不是相对于原文。
 - `parse_detail` 靠词尾和量词判断，已知认不好的情况：一段文字里写了两个地址时只拆第一个，第二个留在 `rest`；没有词尾的地点名单独出现时不认（"文三路1号东方通信"）；两个楼栋中间有空格时后一个留在 `rest`（"T3 B座"）；名字本身以"村""苑""城"等字结尾又紧跟别的名字时可能切错位置；繁体字的"號""樓"不认；片区和地标都放在 `area` 里，不再细分。
+- `Batch` 只读 UTF-8 文本（网页会自动识别 GBK），不解析 CSV 的引号和列；每行只读一条地址；一行里写了两个地址时只取第一个。`same_place` 只比较字面，认不出"一号"和"1号"、"大厦"和"大楼"这类同义写法。只用了一次的旧地名有可能是误读（"番禺市桥"里的市桥是镇名），`former_names` 排在前面的才可靠。
 - `extract` 不给出详细地址，`detail` 恒为空。
 - 写错或不可能成立的 `hints` 会被忽略，不报错。
 - 位置以 UTF-16 码元为单位，可以直接用来切原字符串。

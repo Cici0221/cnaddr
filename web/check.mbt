@@ -3,9 +3,9 @@
 let last_check : Ref[@cnaddr.Batch?] = Ref(None)
 
 ///|
-/// What the user decided about the provinces: the name of a province and
-/// the label of the rule for it.
-let last_rules : Ref[Map[String, String]] = Ref(Map([]))
+/// What the user decided about the provinces, by the name of the
+/// province.
+let last_rules : Ref[Map[String, @cnaddr.Rule]] = Ref(Map([]))
 
 ///|
 /// What the user said needs no change: a label, a bar and the text of
@@ -22,41 +22,58 @@ fn read_keys(text : String) -> Set[String] {
 }
 
 ///|
-/// The labels of the two rules a province can have.
-const BLOCKED : String = "不发货地区"
-
-///|
-const EXTRA_FEE : String = "要补运费"
-
-///|
 /// Reads the rules as the page sends them: one per line, the name of a
-/// province, an equals sign, and one of the two labels.
-fn read_rules(text : String) -> Map[String, String] {
-  let rules : Map[String, String] = Map([])
+/// province, an equals sign, and the label of a rule.
+fn read_rules(text : String) -> Map[String, @cnaddr.Rule] {
+  let rules : Map[String, @cnaddr.Rule] = Map([])
   for line in text.split("\n") {
     if line.split_once("=") is Some((province, label)) &&
-      (label == BLOCKED || label == EXTRA_FEE) {
-      rules[province.to_owned()] = label.to_owned()
+      @cnaddr.Rule::from_label(label) is Some(rule) {
+      rules[province.to_owned()] = rule
     }
   }
   rules
 }
 
 ///|
-/// The rule that applies to where the entry goes, if any.
-fn rule_of(entry : @cnaddr.Entry) -> String? {
-  let address = entry.contact.address
-  // While the name could be a district of several provinces, the
-  // province is a guess; the rule waits until the person has said which,
-  // or has said that the guess will do.
-  if address.is_ambiguous() &&
-    !last_waived.val.contains("有歧义|\{entry.text}") {
-    return None
+/// What separates the notes of one holding as the page sends them.
+const NOTE_GAP : String = "\u{1f}"
+
+///|
+/// Reads what the lines hold as the page sends it: one line per holding,
+/// with tabs between the number of the line, the number of orders, the
+/// names of the other people with 、 between them, and the notes with a
+/// unit separator between them.
+fn read_holdings(text : String) -> Map[Int32, @cnaddr.Holding] {
+  let held : Map[Int32, @cnaddr.Holding] = Map([])
+  let list = (joined : StringView, gap : String) => {
+    joined
+    .split(gap)
+    .map(item => item.to_owned())
+    .filter(item => item != "")
+    .collect()
   }
-  match address.province {
-    Some(province) => last_rules.val.get(province.name)
-    None => None
+  for line in text.split("\n") {
+    guard line.split("\t").collect() is [number, count, names, notes] else {
+      continue
+    }
+    let at = @string.parse_int(number) catch { _ => continue }
+    let copies = @string.parse_int(count) catch { _ => 1 }
+    held[at] = {
+      copies,
+      names: list(names, "、"),
+      notes: list(notes, NOTE_GAP),
+    }
   }
+  held
+}
+
+///|
+/// The rule that applies to where the entry goes, if any. An ambiguity
+/// the user waved through no longer holds the rule back.
+fn rule_of(entry : @cnaddr.Entry) -> @cnaddr.Rule? {
+  let settled = last_waived.val.contains("有歧义|\{entry.text}")
+  entry.rule(last_rules.val, settled~)
 }
 
 ///|
@@ -64,8 +81,8 @@ fn rule_of(entry : @cnaddr.Entry) -> String? {
 /// the rule for its province.
 fn labels_of(entry : @cnaddr.Entry) -> Array[String] {
   let labels = entry.issues.map(issue => issue.label())
-  if rule_of(entry) is Some(label) {
-    labels.push(label)
+  if rule_of(entry) is Some(rule) {
+    labels.push(rule.label())
   }
   labels
 }
@@ -92,8 +109,6 @@ fn todo_json(batch : @cnaddr.Batch, entry : @cnaddr.Entry) -> Json {
     "issues": ToJson::to_json(labels_of(entry)),
     "choices": ToJson::to_json(choices),
     "modern": batch.modern(entry).map(fix => fix.line).unwrap_or(""),
-    "leftover": entry.leftover(),
-    "phones": ToJson::to_json(contact.phones),
   }
 }
 
@@ -140,74 +155,76 @@ pub fn check(
 }
 
 ///|
-/// The batch that `check` read last, as the rows of the table for the
-/// courier under their header, as JSON text.
+/// Puts lines of the batch that `check` read last into one parcel and
+/// returns what becomes of them as JSON text: the line the parcel goes
+/// under, the lines that go into it, and what the kept line holds from
+/// now on. `lines` are the numbers of the lines with commas between
+/// them, `held` is read by `read_holdings`, and `as_one` says the lines
+/// are one order entered more than once. Numbers that are not lines of
+/// the batch are passed over; `"null"` when none is.
+#export_name("merge")
+pub fn merge(lines : String, held : String, as_one : Bool) -> String {
+  guard last_check.val is Some(batch) else { return "null" }
+  let wanted : Set[Int32] = Set([])
+  for number in lines.split(",") {
+    wanted.insert(@string.parse_int(number) catch { _ => continue })
+  }
+  let holdings = read_holdings(held)
+  let group = batch.entries.filter(entry => wanted.contains(entry.line))
+  let merged = @cnaddr.merge_parcels(
+    group,
+    held=entry => holdings.get(entry.line).unwrap_or(@cnaddr.Holding::single()),
+    as_one~,
+  )
+  guard merged is Some(merged) else { return "null" }
+  let result : Json = {
+    "keeper": merged.keeper.line,
+    "dropped": ToJson::to_json(merged.dropped.map(entry => entry.line)),
+    "holding": ToJson::to_json(merged.holding),
+  }
+  result.stringify()
+}
+
+///|
+/// The table for the courier of the batch that `check` read last, as the
+/// bytes of a file. `kind` is `"xlsx"` for a spreadsheet of the plain
+/// table, `"kuaidi100"` for a spreadsheet in the layout of kuaidi100's
+/// template, and `"csv"` for CSV text with a byte order mark, which makes
+/// spreadsheet programs read it as UTF-8. `waived` and `held` are as in
+/// `check` and `merge`. Empty when nothing was read or the kind is
+/// unknown.
 ///
-/// `waived` is as in `check`. `copies` lists the parcels that hold
-/// several orders, one per line: the number, a tab and the number of the
-/// entry's line. `extras` lists what else the page wants in a row's
-/// notes, one per line: the number of the line, a tab, the names of the
-/// other people whose orders are in the parcel with 、 between them, a
-/// tab, and any other words.
-#export_name("shipping_rows")
-pub fn shipping_rows(
-  waived : String,
-  copies : String,
-  extras : String,
-) -> String {
-  guard last_check.val is Some(batch) else { return "[]" }
+/// What was waved through is left out of the notes. A parcel let through
+/// against a rule is no longer marked; one that needs an extra fee stays
+/// marked, to charge by.
+#export_name("table")
+pub fn table(kind : String, waived : String, held : String) -> Bytes {
+  guard last_check.val is Some(batch) else { return b"" }
   let keys = read_keys(waived)
   last_waived.val = keys
-  let counts : Map[Int32, Int32] = Map([])
-  for line in copies.split("\n") {
-    guard line.split_once("\t") is Some((count, number)) else { continue }
-    let at = @string.parse_int(number) catch { _ => continue }
-    counts[at] = @string.parse_int(count) catch { _ => 1 }
+  let holdings = read_holdings(held)
+  let holding = (entry : @cnaddr.Entry) => {
+    holdings.get(entry.line).unwrap_or(@cnaddr.Holding::single())
   }
-  let words : Map[Int32, (Array[String], String)] = Map([])
-  for line in extras.split("\n") {
-    guard line.split_once("\t") is Some((number, rest)) &&
-      rest.split_once("\t") is Some((names, text)) else {
-      continue
-    }
-    let at = @string.parse_int(number) catch { _ => continue }
-    words[at] = (
-      names
-      .split("、")
-      .map(name => name.to_owned())
-      .filter(name => name != "")
-      .collect(),
-      text.to_owned(),
-    )
+  let waived = (entry : @cnaddr.Entry, issue : @cnaddr.Issue) => {
+    keys.contains("\{issue.label()}|\{entry.text}")
   }
-  // Whose orders share the parcel, without the recipient, who may have
-  // been corrected since the orders were put together.
-  let shared = (entry : @cnaddr.Entry) => {
-    guard words.get(entry.line) is Some((names, text)) else { return [] }
-    let others = names.filter(name => Some(name) != entry.contact.name)
-    let notes : Array[String] = []
-    if !others.is_empty() {
-      notes.push("含\{others.join("、")}的")
-    }
-    if text != "" {
-      notes.push(text)
+  let copies = (entry : @cnaddr.Entry) => holding(entry).copies
+  let notes = (entry : @cnaddr.Entry) => {
+    let notes = holding(entry).remarks(recipient=entry.contact.name)
+    match rule_of(entry) {
+      Some(rule) if rule is ExtraFee ||
+        !keys.contains("\{rule.label()}|\{entry.text}") =>
+        notes.push(rule.label())
+      _ => ()
     }
     notes
   }
-  let rows = batch.shipping_rows(
-    waived=(entry, issue) => keys.contains("\{issue.label()}|\{entry.text}"),
-    copies=entry => counts.get(entry.line).unwrap_or(1),
-    // A parcel let through against the rule is no longer marked; one
-    // that needs an extra fee stays marked, to charge by.
-    notes=entry => {
-      let notes = shared(entry)
-      match rule_of(entry) {
-        Some(label) if label == EXTRA_FEE ||
-          !keys.contains("\{label}|\{entry.text}") => notes.push(label)
-        _ => ()
-      }
-      notes
-    },
-  )
-  ToJson::to_json([@cnaddr.Batch::shipping_header(), ..rows]).stringify()
+  match kind {
+    "xlsx" => batch.to_xlsx(waived~, copies~, notes~)
+    "kuaidi100" => batch.to_xlsx(kuaidi100=true, waived~, copies~, notes~)
+    "csv" =>
+      @utf8.encode(batch.to_shipping_csv(waived~, copies~, notes~), bom=true)
+    _ => b""
+  }
 }

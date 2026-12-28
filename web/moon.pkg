@@ -2,7 +2,12 @@ import {
   "Cici0221/cnaddr",
   "Cici0221/cnaddr/towns",
   "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
 }
+
+import {
+  "moonbitlang/core/json",
+} for "test"
 
 // The demo page loads this package as a JavaScript module.
 

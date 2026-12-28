@@ -9,6 +9,7 @@ const USAGE : String =
   #|  cnaddr --structure [--contact] [--towns] [--json] <text>... | --file <path>
   #|  cnaddr --report [--contact] [--towns] --file <path>
   #|  cnaddr --csv [--contact] [--towns] --file <path>
+  #|  cnaddr --xlsx <out.xlsx> [--kuaidi100] [--contact] [--towns] --file <path>
   #|
   #|Each result is one tab-separated line:
   #|  province  city  county  [town]  adcode  detail
@@ -29,6 +30,10 @@ const USAGE : String =
   #|  --report    read all texts as one batch and print what stands out:
   #|              issues, duplicates, where the addresses are
   #|  --csv       print the batch as a CSV table, one row per text
+  #|  --xlsx      write the batch as a spreadsheet for the courier:
+  #|              recipient, phone, province, city, county, address, notes;
+  #|              the texts are read as with --contact
+  #|  --kuaidi100 with --xlsx: use the columns of kuaidi100.com's template
   #|  --towns     also recognize townships, towns and subdistricts
   #|  --json      print each result as one JSON object with all fields
   #|  --file      read one text per line from a file
@@ -97,6 +102,8 @@ fn main {
   let mut structure = false
   let mut report = false
   let mut csv = false
+  let mut xlsx : String? = None
+  let mut kuaidi100 = false
   let mut json = false
   let mut with_town = false
   let mut file : String? = None
@@ -122,6 +129,17 @@ fn main {
       }
       ["--csv", .. rest] => {
         csv = true
+        continue rest
+      }
+      ["--xlsx", path, ..] if path.has_prefix("--") =>
+        fail("--xlsx needs a path, not \{path}\n\n\{USAGE}")
+      ["--xlsx", path, .. rest] => {
+        xlsx = Some(path)
+        continue rest
+      }
+      ["--xlsx"] => fail("--xlsx needs a path\n\n\{USAGE}")
+      ["--kuaidi100", .. rest] => {
+        kuaidi100 = true
         continue rest
       }
       ["--structure", .. rest] => {
@@ -167,13 +185,28 @@ fn main {
   } else {
     @cnaddr.Gazetteer::standard()
   }
-  if report || csv {
-    if extract || json || structure || (report && csv) {
+  if kuaidi100 && xlsx is None {
+    fail("--kuaidi100 goes with --xlsx\n\n\{USAGE}")
+  }
+  if report || csv || xlsx is Some(_) {
+    let kinds = [report, csv, xlsx is Some(_)].filter(on => on).length()
+    if extract || json || structure || kinds > 1 {
       fail(
-        "--report and --csv are used alone or with --contact and --towns\n\n\{USAGE}",
+        "--report, --csv and --xlsx are used alone or with --contact and --towns\n\n\{USAGE}",
       )
     }
-    let batch = @cnaddr.Batch::read(texts, contacts=contact, gazetteer~)
+    if xlsx is Some(path) && file == Some(path) {
+      fail("--xlsx would overwrite the file it reads: \{path}")
+    }
+    // The courier's table has a recipient and a phone column, so its
+    // lines are always read as delivery details.
+    let contacts = contact || xlsx is Some(_)
+    let batch = @cnaddr.Batch::read(texts, contacts~, gazetteer~)
+    if xlsx is Some(path) {
+      @fs.write_binary(path, batch.to_xlsx(kuaidi100~))
+      println("\{batch.entries.length()} rows written to \{path}")
+      return
+    }
     println(
       if csv {
         batch.to_csv().trim_end(chars="\n").to_owned()

@@ -3,158 +3,255 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cnaddr · 发货前检查收货地址</title>
+<title>发货前过一遍 · cnaddr</title>
 <style>
   :root {
-    --bg: #f7f6f3; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6861;
-    --line: #e2dfd8; --accent: #b4432c; --accent-soft: #f6e4de; --mark: #fff1b8;
-    --ok: #2f6f4f; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --paper: #ece4d2; --card: #fbf8f0; --ink: #151412; --muted: #6d6659; --line: #d3c8b0;
+    --stop: #c5321f; --check: #a96a12; --tidy: #2b5f8c; --ok: #1d6a45; --mark: #ffe58a;
+    --accent: var(--stop); --accent-soft: #f4dfd6; --panel: var(--card);
+    --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    --num: "DIN Alternate", "DIN Condensed", Bahnschrift, "Roboto Condensed", ui-monospace, Menlo, Consolas, monospace;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #161513; --panel: #1f1e1b; --ink: #ece9e2; --muted: #9a968c;
-      --line: #33312c; --accent: #e8836b; --accent-soft: #3a2620; --mark: #5a4a12; --ok: #7fc4a0;
+      --paper: #171613; --card: #211f1b; --ink: #efeadd; --muted: #a09889; --line: #3a362e;
+      --stop: #f0705c; --check: #e0a54a; --tidy: #7fb2de; --ok: #74c79c; --mark: #5c4b10; --accent-soft: #3b2620;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--bg); color: var(--ink);
-    font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    margin: 0; color: var(--ink); font: 15px/1.65 var(--sans);
+    background: var(--paper);
+    background-image: repeating-linear-gradient(0deg, transparent 0 3px, rgb(120 100 60 / .035) 3px 4px);
   }
-  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
-  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: .02em; }
-  h1 span { color: var(--accent); }
-  .lead { color: var(--muted); margin: 0 0 28px; }
-  h2 { font-size: 15px; margin: 40px 0 10px; color: var(--muted); font-weight: 600; }
+  /* The strip of a waybill: bars of uneven width across the top. */
+  .strip {
+    height: 14px; background: var(--ink);
+    -webkit-mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 5px, #000 5px 6px, transparent 6px 8px, #000 8px 12px, transparent 12px 15px, #000 15px 16px, transparent 16px 21px);
+            mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 5px, #000 5px 6px, transparent 6px 8px, #000 8px 12px, transparent 12px 15px, #000 15px 16px, transparent 16px 21px);
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 80px; }
+  header.top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 24px; padding-bottom: 18px; border-bottom: 3px solid var(--ink); }
+  h1 { margin: 0; font: 900 44px/1 var(--serif); letter-spacing: .01em; }
+  h1 em { font-style: normal; font: 700 13px/1 var(--num); letter-spacing: .22em; color: var(--muted); margin-left: 10px; vertical-align: 14px; }
+  .lead { margin: 0; color: var(--muted); max-width: 46em; }
+  header.top .lead { flex: 1 1 320px; font-size: 14px; }
+  .private { font: 700 12px/1 var(--sans); letter-spacing: .08em; border: 1.5px solid var(--ink); padding: 6px 9px; white-space: nowrap; }
+
+  .desk { display: grid; grid-template-columns: minmax(300px, 400px) 1fr; gap: 28px; align-items: start; margin-top: 26px; }
+  @media (max-width: 860px) { .desk { grid-template-columns: 1fr; } }
+  .slip { position: sticky; top: 16px; }
+  @media (max-width: 860px) { .slip { position: static; } }
+  .step { display: flex; align-items: baseline; gap: 8px; font: 700 13px/1 var(--sans); letter-spacing: .1em; margin: 0 0 8px; }
+  .step i { font: 700 12px/18px var(--num); font-style: normal; width: 18px; height: 18px; text-align: center; background: var(--ink); color: var(--paper); }
+  .slip .step + * { margin-bottom: 22px; }
+
   textarea, input[type=text] {
-    width: 100%; padding: 14px 16px; font: inherit; color: inherit;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; resize: vertical;
+    width: 100%; padding: 12px 14px; font: inherit; color: inherit; background: var(--card);
+    border: 1.5px solid var(--ink); border-radius: 2px; resize: vertical;
   }
-  textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
-  .options { display: flex; flex-wrap: wrap; gap: 18px; margin: 12px 2px; color: var(--muted); font-size: 14px; }
+  textarea#batch {
+    font-size: 13.5px; line-height: 24px; padding-top: 6px;
+    background-image: linear-gradient(transparent 23px, var(--line) 23px); background-size: 100% 24px; background-attachment: local;
+  }
+  textarea:focus, input[type=text]:focus { outline: 3px solid var(--mark); outline-offset: 0; }
+  .drop.over textarea { outline: 3px dashed var(--stop); }
+  .options { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 10px; color: var(--muted); font-size: 13px; }
   .options label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-  .chips button {
-    font: inherit; font-size: 13px; padding: 4px 11px; cursor: pointer; color: var(--muted);
-    background: transparent; border: 1px solid var(--line); border-radius: 999px;
+  .options input { accent-color: var(--ink); }
+
+  button, .file {
+    font: 600 13px/1.2 var(--sans); padding: 8px 13px; cursor: pointer; color: var(--ink);
+    background: var(--card); border: 1.5px solid var(--ink); border-radius: 2px;
+    transition: transform .08s, box-shadow .08s;
   }
-  .chips button:hover { color: var(--accent); border-color: var(--accent); }
-  .parts { display: flex; flex-wrap: wrap; gap: 6px 8px; }
-  .parts span { border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; }
-  .parts small { color: var(--muted, #888); margin-right: 6px; }
-  .drop { border: 1px dashed var(--line); border-radius: 12px; padding: 14px; background: var(--panel); }
-  .drop.over { border-color: var(--accent); }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; align-items: center; }
-  .actions button, .actions .file {
-    font: inherit; font-size: 14px; padding: 7px 14px; cursor: pointer; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
-  }
-  .actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  /* Out of sight, but still reachable with the keyboard. */
+  button:hover:not(:disabled), .file:hover { transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
+  button:active:not(:disabled) { transform: none; box-shadow: none; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--ink); color: var(--paper); box-shadow: 3px 3px 0 var(--stop); }
+  button.primary:hover:not(:disabled) { box-shadow: 4px 4px 0 var(--stop); }
+  button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 6px; text-decoration: underline; text-underline-offset: 3px; }
+  button.quiet:hover:not(:disabled) { box-shadow: none; transform: none; color: var(--ink); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .actions input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .actions .file:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .headline { font-size: 22px; font-weight: 600; margin: 26px 0 2px; }
-  .headline small { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; margin-top: 14px; }
-  .tiles button {
-    font: inherit; text-align: left; cursor: pointer; color: var(--ink); background: var(--panel);
-    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  .file:focus-within { outline: 3px solid var(--mark); }
+
+  /* The count is the one thing to watch. */
+  .count { display: flex; align-items: flex-end; gap: 12px; }
+  .count b { font: 700 104px/.82 var(--num); color: var(--stop); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .count span { font: 900 20px/1.2 var(--serif); padding-bottom: 6px; }
+  .count span small { display: block; font: 400 13px/1.4 var(--sans); color: var(--muted); margin-top: 4px; }
+  .count.done b { color: var(--ok); }
+  .stamp {
+    margin-left: auto; align-self: center; transform: rotate(-9deg); color: var(--ok); border: 3px double var(--ok);
+    font: 900 17px/1 var(--serif); letter-spacing: .18em; padding: 9px 10px 8px 13px; border-radius: 4px;
+    animation: stamp .28s cubic-bezier(.2, 1.6, .4, 1);
   }
-  .tiles button[aria-pressed=true] { border-color: var(--accent); outline: 1px solid var(--accent); }
-  .tiles button:disabled { cursor: default; opacity: .55; }
-  .tiles b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
-  .tiles span { font-size: 13px; color: var(--muted); }
-  .finding { margin: 8px 0 0; padding-left: 14px; border-left: 3px solid var(--accent); }
+  @keyframes stamp { from { transform: rotate(-9deg) scale(1.9); opacity: 0; } }
+  .progress { display: flex; gap: 2px; height: 10px; margin: 14px 0; background: transparent; }
+  .progress div { height: 100%; background: var(--ink); transition: flex-grow .25s; }
+  .progress div + div { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); border: 1px solid var(--line); }
+  #status .actions button { flex: 1 1 100%; padding: 12px; font-size: 14px; }
+  #status .empty { font-size: 12.5px; }
+
+  .guide { border: 1.5px dashed var(--muted); padding: 26px 26px 22px; color: var(--muted); }
+  .guide ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 18px; counter-reset: g; }
+  .guide li { counter-increment: g; display: grid; grid-template-columns: 44px 1fr; align-items: baseline; }
+  .guide li::before { content: counter(g, decimal-leading-zero); font: 700 26px/1 var(--num); color: var(--ink); }
+  .guide strong { display: block; color: var(--ink); font: 900 17px/1.4 var(--serif); }
+
+  .card { background: var(--card); border: 1.5px solid var(--ink); border-radius: 2px; padding: 16px 18px; margin-top: 14px; }
+  #todo .card:first-child, #todo .guide { margin-top: 0; }
+  #todo .card { padding: 0; animation: rise .22s both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  .sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border-bottom: 1.5px solid var(--ink); }
+  .tag { font: 700 13px/1 var(--sans); letter-spacing: .06em; color: #fff; background: var(--sev, var(--ink)); padding: 6px 9px 5px; }
+  .tally { font: 700 20px/1 var(--num); }
+  .tally small { font: 400 12px/1 var(--sans); color: var(--muted); margin-left: 3px; }
+  .sec-head .empty { flex: 1 1 100%; font-size: 13px; line-height: 1.55; }
+  .sev-stop { --sev: var(--stop); } .sev-check { --sev: var(--check); } .sev-tidy { --sev: var(--tidy); } .sev-dup { --sev: var(--ink); }
+  @media (prefers-color-scheme: dark) { .tag { color: #151412; } }
+  .bulk { padding: 10px 16px 0; }
+  .item { display: grid; grid-template-columns: 46px 1fr; gap: 2px 10px; padding: 12px 16px; border-top: 1px dashed var(--line); border-left: 4px solid var(--sev, var(--ink)); }
+  .sec-head + .item, .bulk + .item { border-top: 0; }
+  .item > * { grid-column: 2; }
+  .item .no { grid-column: 1; grid-row: 1; font: 700 13px/1.9 var(--num); color: var(--muted); }
+  .item .said { font-size: 15px; overflow-wrap: anywhere; }
+  .item .said + .said { margin-top: 4px; }
+  .item .said .no { display: inline-block; width: 46px; margin-left: -56px; }
+  .item .read { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .item .read::before { content: "→ "; font-family: var(--mono); }
+  .item .also { color: var(--check); font-size: 12.5px; }
+  .item .actions { margin-top: 8px; gap: 6px; }
+  .item .actions button { font-size: 12.5px; padding: 6px 10px; }
+  .item input[type=text] { margin-top: 6px; padding: 8px 10px; }
+  .item.empty { display: block; font-size: 13px; }
+  .empty { color: var(--muted); }
+
+  .tools { margin-top: 64px; border-top: 3px solid var(--ink); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+  @media (max-width: 860px) { .tools { grid-template-columns: 1fr; } }
+  .tools > * { min-width: 0; }
+  h2 { font: 900 20px/1.3 var(--serif); margin: 26px 0 6px; }
+  h2 + .lead { font-size: 13px; margin-bottom: 12px; }
+  details#more { grid-column: 1 / -1; border-bottom: 1.5px solid var(--ink); padding: 16px 0; }
+  summary { cursor: pointer; font: 900 20px/1.3 var(--serif); }
+  summary small { font: 400 13px/1 var(--sans); color: var(--muted); margin-left: 8px; }
+  details[open] summary { margin-bottom: 12px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .chips button { font-weight: 400; font-size: 12.5px; padding: 4px 9px; border-width: 1px; border-color: var(--muted); color: var(--muted); }
+  .parts { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  .parts span { border: 1px solid var(--line); padding: 1px 8px; }
+  .parts small { color: var(--muted); margin-right: 6px; }
+  .headline { font: 900 22px/1.3 var(--serif); margin: 22px 0 2px; }
+  .headline small { display: block; font: 400 13px/1.5 var(--sans); color: var(--muted); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin-top: 14px; }
+  .tiles button { text-align: left; padding: 10px 12px; font-weight: 400; }
+  .tiles button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+  .tiles button[aria-pressed=true] span { color: inherit; }
+  .tiles b { display: block; font: 700 26px/1.1 var(--num); }
+  .tiles span { font-size: 12.5px; color: var(--muted); }
+  .finding { margin: 8px 0 0; padding-left: 12px; border-left: 4px solid var(--stop); }
   .finding small { display: block; color: var(--muted); overflow-wrap: anywhere; }
-  .bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 6px 10px; align-items: center; font-size: 14px; }
-  .bars .track { height: 12px; }
-  .bars .bar { height: 12px; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
-  .bars .value { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+  .bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 6px 10px; align-items: center; font-size: 13.5px; }
+  .bars .track, .bars .bar { height: 10px; }
+  .bars .bar { background: var(--ink); min-width: 2px; }
+  .bars .value { color: var(--muted); font: 13px var(--num); text-align: right; }
   .map { width: 100%; height: auto; display: block; }
   .map .land { fill: var(--line); }
-  .map .spot { fill: var(--accent); fill-opacity: .55; stroke: var(--panel); stroke-width: 1; }
+  .map .spot { fill: var(--stop); fill-opacity: .6; stroke: var(--card); stroke-width: 1; }
   .map .spot:hover { fill-opacity: 1; }
   .map .hub { fill: none; stroke: var(--ink); stroke-width: 2; }
-  .map text { font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
-  .rows { width: 100%; border-collapse: collapse; font-size: 14px; }
-  .rows td, .rows th { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .map text { font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
+  .rows { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .rows td, .rows th { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
   .rows th { color: var(--muted); font-weight: 400; border-top: 0; }
-  .rows td:first-child { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .group + .group { margin-top: 12px; padding-top: 4px; border-top: 2px solid var(--line); }
-  .progress { height: 8px; border-radius: 4px; background: var(--line); margin-top: 10px; overflow: hidden; }
-  .progress div { height: 100%; background: var(--ok); }
-  .done { color: var(--ok); }
-  .item { border-top: 1px solid var(--line); padding: 10px 0 8px; }
-  .item .said { overflow-wrap: anywhere; }
-  .item .said small { color: var(--muted); margin-right: 8px; font-variant-numeric: tabular-nums; }
-  .item .read { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-  .item .actions { margin-top: 6px; gap: 8px; }
-  .item .actions button, .bulk button { font-size: 13px; padding: 4px 10px; }
-  .item .actions button.quiet, .bulk button { color: var(--muted); }
-  .item input[type=text] { padding: 8px 10px; margin-top: 6px; }
-  .bulk { margin: 8px 0 4px; }
-  details { margin-top: 40px; }
-  summary { cursor: pointer; color: var(--muted); font-size: 15px; font-weight: 600; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-top: 14px; }
-  .path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 19px; font-weight: 600; }
+  .rows td:first-child { color: var(--muted); font-family: var(--num); white-space: nowrap; }
+  .group + .group { margin-top: 12px; padding-top: 4px; border-top: 1.5px solid var(--ink); }
+  .path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 900 20px/1.3 var(--serif); }
   .path .sep { color: var(--line); font-weight: 400; }
-  .path small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); letter-spacing: .08em; }
-  dl { display: grid; grid-template-columns: 6.5em 1fr; gap: 6px 12px; margin: 14px 0 0; font-size: 15px; }
+  .path small { display: block; font: 400 11px/1.2 var(--sans); color: var(--muted); letter-spacing: .1em; }
+  dl { display: grid; grid-template-columns: 6em 1fr; gap: 6px 12px; margin: 14px 0 0; font-size: 14px; }
   dt { color: var(--muted); }
   dd { margin: 0; overflow-wrap: anywhere; }
   code, .mono { font-family: var(--mono); font-size: .93em; }
-  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
-  .note { margin-top: 12px; padding: 9px 12px; border-radius: 8px; font-size: 14px; background: var(--accent-soft); }
-  .empty { color: var(--muted); }
-  footer { margin-top: 56px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
-  a { color: var(--accent); }
+  mark { background: var(--mark); color: inherit; padding: 0 1px; }
+  .note { margin-top: 12px; padding: 8px 12px; font-size: 13.5px; background: var(--accent-soft); border-left: 4px solid var(--stop); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 12.5px; border-top: 1.5px solid var(--ink); padding-top: 14px; }
+  a { color: inherit; text-decoration-color: var(--stop); text-underline-offset: 3px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
+<div class="strip" aria-hidden="true"></div>
 <main>
-  <h1>cn<span>addr</span></h1>
-  <p class="lead">发货前，把收货信息过一遍。把接龙、聊天记录、表格里复制来的姓名、电话和地址贴进来，逐条处理到“还剩 0 条”，再导出一张省、市、区分好列的发货表。全部在你的浏览器里运行，不上传任何内容。</p>
+  <header class="top">
+    <h1>发货前过一遍<em>CNADDR</em></h1>
+    <p class="lead">把接龙、聊天记录、表格里复制来的姓名、电话和地址贴进来，逐条处理到“0 条待处理”，再导出一张省、市、区分好列的发货表。</p>
+    <span class="private">只在本机运行 · 不上传</span>
+  </header>
 
-  <div class="drop" id="drop">
-    <textarea id="batch" rows="6" spellcheck="false" aria-label="收货信息，每行一条" placeholder="每行一条，顺序随意，例如：&#10;王建国 13800138000 杭州市西湖区文三路478号&#10;也可以把 .txt 文件拖到这里。表格里的内容，选中那几列复制后粘贴进来。"></textarea>
-    <div class="options">
-      <label><input type="checkbox" id="batch-contacts" checked> 每行带着姓名和电话</label>
-      <label><input type="checkbox" id="batch-towns" checked> 识别乡镇街道</label>
-    </div>
-    <div class="actions">
-      <button type="button" class="primary" id="batch-run">开始检查</button>
-      <button type="button" id="orders-sample">用一份示例试试</button>
-      <label class="file">选择文件<input type="file" id="batch-file" accept=".txt,text/plain"></label>
-    </div>
+  <div class="desk">
+    <section class="slip">
+      <p class="step"><i>1</i>贴进来</p>
+      <div class="drop" id="drop">
+        <textarea id="batch" rows="9" spellcheck="false" aria-label="收货信息，每行一条" placeholder="每行一条，顺序随意，例如：&#10;王建国 13800138000 杭州市西湖区文三路478号&#10;&#10;也可以把 .txt 文件拖到这里。&#10;表格里的内容，选中那几列复制后粘贴。"></textarea>
+        <div class="options">
+          <label><input type="checkbox" id="batch-contacts" checked> 每行带着姓名和电话</label>
+          <label><input type="checkbox" id="batch-towns" checked> 识别乡镇街道</label>
+        </div>
+        <div class="actions">
+          <button type="button" class="primary" id="batch-run">开始检查</button>
+          <button type="button" id="orders-sample">用一份示例试试</button>
+          <label class="file">选择文件<input type="file" id="batch-file" accept=".txt,text/plain"></label>
+        </div>
+      </div>
+      <div id="status" aria-live="polite"></div>
+    </section>
+
+    <section id="todo" aria-live="polite">
+      <div class="guide">
+        <ol>
+          <li><div><strong>贴进来</strong>左边贴上收货信息，一行一个人，姓名、电话、地址谁先谁后都行。</div></li>
+          <li><div><strong>逐条处理</strong>寄不出去的行会列在这里：重名的区点一下是哪个城市，撤销了的旧地名一键换新，电话少一位的当场改，录了两次的只留一条。</div></li>
+          <li><div><strong>导出发货表</strong>数字减到 0，导出收件人、电话、省、市、区县、详细地址各占一列的表格。</div></li>
+        </ol>
+      </div>
+    </section>
   </div>
-  <div id="todo" aria-live="polite"></div>
 
-  <details id="more">
-    <summary>顺便看看：这批地址的分布</summary>
-    <div class="actions">
-      <button type="button" id="report-run">看上面这批的分布</button>
-      <button type="button" id="batch-sample">换成 16,937 条真实地址看看</button>
-    </div>
-    <div id="report" aria-live="polite"></div>
-  </details>
+  <div class="tools">
+    <details id="more">
+      <summary>顺便看看<small>这批地址的分布、用得最多的旧地名、仓库放哪里最近</small></summary>
+      <div class="actions">
+        <button type="button" id="report-run">看上面这批的分布</button>
+        <button type="button" id="batch-sample">换成 16,937 条真实地址看看</button>
+      </div>
+      <div id="report" aria-live="polite"></div>
+    </details>
 
-  <h2>只看一条</h2>
-  <p class="lead" style="margin-bottom:10px">认出省、市、区县和乡镇，给出行政区划代码；也能把粘贴的收货信息拆成姓名、电话和地址。</p>
+    <section>
+      <h2>只看一条</h2>
+      <p class="lead">认出省、市、区县和乡镇，给出行政区划代码；也能把一段收货信息拆成姓名、电话和地址。</p>
+      <textarea id="text" rows="3" spellcheck="false" aria-label="地址或一段文字">重庆市开县人民路1号</textarea>
+      <div class="options">
+        <label><input type="checkbox" id="towns" checked> 识别乡镇街道</label>
+        <label><input type="checkbox" id="every"> 找出文中所有地址</label>
+        <label><input type="checkbox" id="contact"> 拆出姓名和电话</label>
+      </div>
+      <div class="chips" id="examples"></div>
+      <div id="results" aria-live="polite"></div>
+    </section>
 
-  <textarea id="text" rows="3" spellcheck="false" aria-label="地址或一段文字">重庆市开县人民路1号</textarea>
-  <div class="options">
-    <label><input type="checkbox" id="towns" checked> 识别乡镇街道</label>
-    <label><input type="checkbox" id="every"> 找出文中所有地址</label>
-    <label><input type="checkbox" id="contact"> 拆出姓名和电话</label>
+    <section>
+      <h2>旧代码查询</h2>
+      <p class="lead">身份证号前六位是办证当年的区划代码，很多已经撤销。输入六位代码，看它今天归哪里。</p>
+      <input type="text" id="code" inputmode="numeric" maxlength="6" value="310108" aria-label="六位区划代码">
+      <div id="code-result"></div>
+    </section>
   </div>
-  <div class="chips" id="examples"></div>
-
-  <div id="results" aria-live="polite"></div>
-
-  <h2>旧代码查询</h2>
-  <p class="lead" style="margin-bottom:10px">身份证号前六位是办证当年的区划代码，很多已经撤销。输入六位代码，看它今天归哪里。</p>
-  <input type="text" id="code" inputmode="numeric" maxlength="6" value="310108" aria-label="六位区划代码">
-  <div id="code-result"></div>
 
   <footer>
     <a href="https://github.com/Cici0221/cnaddr">cnaddr</a> 是用 MoonBit 写的开源库，编译成 JavaScript 后在本页运行。
@@ -449,15 +546,15 @@ function fail(message, target = "report") {
 const parcels = { lines: [], accepted: new Set() };
 const SHOWN = 20;
 const kinds = [
-  ["未识别", "没有认出省市区，快递单上会缺地区。补上省市区，或者删掉不是地址的行。"],
-  ["电话可疑", "有一串像手机号的数字，但位数不对，多半是少抄或多抄了一位。"],
-  ["缺电话", "没有找到电话，快递员联系不上收件人。"],
-  ["缺姓名", "没有找到收件人姓名。"],
-  ["有没用上的数字", "这一行还有数字没归到电话、邮编或地址里，可能是写在城市前面的楼号、订单号，或者第二个写错的电话。导出的地址里不会带上它，请对着原文看一眼。"],
-  ["有歧义", "这个名称不止一个地方在用，比如好几个城市都有鼓楼区。点一下是哪一个。"],
-  ["缺区县", "只认到省或市，没有写到区县，分拣时容易走错。"],
-  ["缺详细地址", "只有省市区，后面没有路名和门牌，送不到门口。"],
-  ["旧地名", "写的是已经撤销或改名的地名，可以一键换成今天的写法。"],
+  ["未识别", "没有认出省市区，快递单上会缺地区。补上省市区，或者删掉不是地址的行。", "stop"],
+  ["电话可疑", "有一串像手机号的数字，但位数不对，多半是少抄或多抄了一位。", "stop"],
+  ["缺电话", "没有找到电话，快递员联系不上收件人。", "stop"],
+  ["缺姓名", "没有找到收件人姓名。", "stop"],
+  ["有没用上的数字", "这一行还有数字没归到电话、邮编或地址里，可能是写在城市前面的楼号、订单号，或者第二个写错的电话。导出的地址里不会带上它，请对着原文看一眼。", "check"],
+  ["有歧义", "这个名称不止一个地方在用，比如好几个城市都有鼓楼区。点一下是哪一个。", "check"],
+  ["缺区县", "只认到省或市，没有写到区县，分拣时容易走错。", "check"],
+  ["缺详细地址", "只有省市区，后面没有路名和门牌，送不到门口。", "check"],
+  ["旧地名", "写的是已经撤销或改名的地名，可以一键换成今天的写法。", "tidy"],
 ];
 const keyOf = (label, text) => `${label}|${text}`;
 const groupKey = (group) => "同一单|" + group.map((entry) => entry.text).sort().join("\n");
@@ -481,6 +578,11 @@ function saveFile(text, name) {
   URL.revokeObjectURL(link.href);
 }
 
+const lineNo = (line) => "#" + String(line).padStart(2, "0");
+const sectionHead = (label, count, unit, note) => el("div", { class: "sec-head" },
+  el("span", { class: "tag" }, label), el("span", { class: "tally" }, number(count), el("small", {}, unit)),
+  el("div", { class: "empty" }, note));
+
 // The issues of an entry that the user has not waved through.
 const openIssues = (entry) => entry.issues.filter((label) => !parcels.accepted.has(keyOf(label, entry.text)));
 
@@ -488,11 +590,11 @@ const openIssues = (entry) => entry.issues.filter((label) => !parcels.accepted.h
 // are named beside it.
 function todoItem(entry, label) {
   const issues = openIssues(entry);
-  const box = el("div", { class: "item" },
-    el("div", { class: "said" }, el("small", {}, `第 ${entry.line} 行`), entry.text));
-  if (entry.result) box.append(el("div", { class: "read" }, `认成：${entry.result}`));
+  const box = el("div", { class: "item" }, el("span", { class: "no", title: `第 ${entry.line} 行` }, lineNo(entry.line)),
+    el("div", { class: "said" }, entry.text));
+  if (entry.result) box.append(el("div", { class: "read" }, entry.result));
   const also = issues.filter((other) => other !== label);
-  if (also.length) box.append(el("div", { class: "read" }, `同时：${also.join("、")}`));
+  if (also.length) box.append(el("div", { class: "also" }, `同时：${also.join("、")}`));
   const actions = el("div", { class: "actions" });
   if (issues.includes("有歧义")) {
     for (const choice of entry.choices) actions.append(button(`是${choice.name}`, () => setLine(entry.line, choice.line)));
@@ -519,9 +621,8 @@ function todoItem(entry, label) {
   return box;
 }
 
-function todoSection(label, note, entries) {
-  const section = el("div", { class: "card" }, el("strong", {}, `${label} · ${number(entries.length)} 条`),
-    el("div", { class: "empty" }, note));
+function todoSection(label, note, severity, entries) {
+  const section = el("div", { class: `card sev-${severity}` }, sectionHead(label, entries.length, "条", note));
   const bulk = el("div", { class: "bulk actions" });
   const modern = entries.filter((entry) => entry.modern);
   if (label === "旧地名" && modern.length > 1) {
@@ -545,14 +646,14 @@ function todoSection(label, note, entries) {
 }
 
 function duplicateSection(groups) {
-  const section = el("div", { class: "card" }, el("strong", {}, `像是同一单录了两次 · ${number(groups.length)} 组`),
-    el("div", { class: "empty" }, $("batch-contacts").checked
+  const section = el("div", { class: "card sev-dup" }, sectionHead("像是同一单录了两次", groups.length, "组",
+    $("batch-contacts").checked
       ? "同一个电话（没有电话时看姓名）、同一个地址出现了不止一次，写法不同也算。确认是重复就只留一条，确实要发两份就都留着。"
       : "同一个地址出现了不止一次，写法不同也算。确认是重复就只留一条，确实要发两份就都留着。"));
   for (const group of groups.slice(0, SHOWN)) {
     const box = el("div", { class: "item" });
     for (const entry of group) {
-      box.append(el("div", { class: "said" }, el("small", {}, `第 ${entry.line} 行`), entry.text));
+      box.append(el("div", { class: "said" }, el("span", { class: "no" }, lineNo(entry.line)), entry.text));
     }
     box.append(el("div", { class: "actions" },
       button("只留第一条", () => {
@@ -583,17 +684,18 @@ function showTodo() {
   }
   target.replaceChildren();
   if (!data.total) {
-    target.append(el("div", { class: "card empty" }, "没有读到内容。每行写一条收货信息。"));
+    $("status").replaceChildren();
+    target.append(el("div", { class: "guide" }, "没有读到内容。每行写一条收货信息。"));
     return;
   }
   const order = kinds.map(([label]) => label);
   for (const entry of data.todo) entry.issues.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const sections = [];
   const open = new Set();
-  for (const [label, note] of kinds) {
+  for (const [label, note, severity] of kinds) {
     const entries = data.todo.filter((entry) => openIssues(entry)[0] === label);
     for (const entry of entries) open.add(entry.line);
-    if (entries.length) sections.push(todoSection(label, note, entries));
+    if (entries.length) sections.push(todoSection(label, note, severity, entries));
   }
   const groups = data.duplicates.filter((group) => !parcels.accepted.has(groupKey(group)));
   for (const group of groups) for (const entry of group) open.add(entry.line);
@@ -601,20 +703,25 @@ function showTodo() {
 
   const left = open.size;
   const ready = data.total - left;
-  const headline = left
-    ? el("div", { class: "headline" }, `还剩 ${number(left)} 条要处理`,
-        el("small", {}, `共 ${number(data.total)} 条，${number(ready)} 条可以直接发。每处理一条，下面就少一条。`))
-    : el("div", { class: "headline done" }, `没有待处理的了，共 ${number(data.total)} 条`,
-        el("small", {}, "导出表格，把各列贴进快递批量下单的模板里。"));
+  const count = el("div", { class: left ? "count" : "count done" }, el("b", {}, number(left)),
+    el("span", {}, "条待处理", el("small", {}, `共 ${number(data.total)} 条，${number(ready)} 条没问题`)));
+  if (!left) count.append(el("div", { class: "stamp" }, "可以导出"));
   const progress = el("div", { class: "progress", role: "progressbar", "aria-valuemin": "0",
     "aria-valuemax": String(data.total), "aria-valuenow": String(ready) },
-    el("div", { style: `width:${ready * 100 / data.total}%` }));
-  const save = button(left ? "先导出发货表（CSV）" : "导出发货表（CSV）", () => saveFile(shipping_csv([...parcels.accepted].join("\n")), "发货表.csv"), left ? "" : "primary");
+    el("div", { style: `flex-grow:${ready}` }), el("div", { style: `flex-grow:${left}` }));
+  const save = button(left ? "先导出发货表（CSV）" : "导出发货表（CSV）",
+    () => saveFile(shipping_csv([...parcels.accepted].join("\n")), "发货表.csv"), left ? "" : "primary");
   const exportBar = el("div", { class: "actions" }, save,
     el("span", { class: "empty" }, left
       ? "收件人、电话、省、市、区县、详细地址各一列；还没处理的问题写在“备注”列，最后一列是原文。"
       : "收件人、电话、省、市、区县、详细地址各一列，最后一列是原文，方便核对。"));
-  target.append(headline, progress, exportBar, ...sections);
+  $("status").replaceChildren(el("p", { class: "step" }, el("i", {}, "2"), "逐条处理"), count, progress,
+    el("p", { class: "step" }, el("i", {}, "3"), "导出"), exportBar);
+  if (!sections.length) {
+    sections.push(el("div", { class: "guide" }, el("ol", {}, el("li", {}, el("div", {}, el("strong", {}, "没有待处理的了"),
+      `共 ${number(data.total)} 条。点左边的按钮导出发货表，把各列贴进快递批量下单的模板里。`)))));
+  }
+  target.append(...sections);
 }
 
 // What is in the box no longer matches the list: the list goes, so that
@@ -623,7 +730,8 @@ function forgetParcels(note = "") {
   clearTimeout(parcels.writing);
   parcels.lines = [];
   parcels.accepted = new Set();
-  $("todo").replaceChildren(...(note ? [el("div", { class: "card empty" }, note)] : []));
+  $("status").replaceChildren();
+  $("todo").replaceChildren(...(note ? [el("div", { class: "guide" }, note)] : []));
 }
 
 function startCheck() {

@@ -1,0 +1,41 @@
+// Generated file, DON'T EDIT IT
+package "Cici0221/cnaddr/xlsx"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn checksum(Bytes) -> UInt32
+
+pub fn write(Array[Sheet]) -> Bytes raise XlsxError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror XlsxError {
+  NoSheets
+  BadSheetName(name~ : String)
+  BadMark(reference~ : String)
+  TooManySheets(count~ : Int32)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Cell {
+  Text(String)
+  Number(Int32)
+  Empty
+}
+
+pub struct Sheet {
+  name : String
+  rows : Array[Array[Cell]]
+  marks : Array[(String, Cell)]
+}
+pub fn Sheet::new(String, Array[Array[Cell]], marks? : Array[(String, Cell)]) -> Self
+pub fn Sheet::of_text(String, Array[Array[String]]) -> Self
+pub fn Sheet::with_numbers(Self, Int32) -> Self
+
+// Type aliases
+
+// Traits

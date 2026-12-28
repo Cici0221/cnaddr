@@ -146,6 +146,34 @@ fn csv_field(text : String) -> String {
 }
 
 ///|
+/// Rows of text as CSV: fields with a comma, a quote or a line break are
+/// quoted, rows end with a line feed, and a field that begins with `=`,
+/// `+`, `-` or `@` gets a leading apostrophe, so that a spreadsheet does
+/// not run it as a formula.
+///
+/// ```mbt check
+/// test {
+///   inspect(
+///     @cnaddr.csv_text([["名", "备注"], ["张三", "=1+1"], ["李,四", ""]]),
+///     content=(
+///       #|名,备注
+///       #|张三,'=1+1
+///       #|"李,四",
+///       #|
+///     ),
+///   )
+/// }
+/// ```
+pub fn csv_text(rows : Array[Array[String]]) -> String {
+  let out = StringBuilder()
+  for row in rows {
+    out.write_string(row.map(csv_field).join(","))
+    out.write_char('\n')
+  }
+  out.to_string()
+}
+
+///|
 const CSV_HEADER : String = "行号,原文,姓名,电话,邮编,省,市,区县,乡镇街道,区划代码,详细地址,道路,门牌号,小区或楼宇,楼栋,单元,楼层,房间,问题"
 
 ///|

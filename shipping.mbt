@@ -553,16 +553,9 @@ pub fn Batch::to_shipping_csv(
   copies~ : (Entry) -> Int32 = _ => 1,
   notes~ : (Entry) -> Array[String] = _ => [],
 ) -> String {
-  let out = StringBuilder()
-  let rows = [
-    Batch::shipping_header(),
-    ..self.shipping_rows(waived~, copies~, notes~),
-  ]
-  for row in rows {
-    out.write_string(row.map(csv_field).join(","))
-    out.write_char('\n')
-  }
-  out.to_string()
+  csv_text(
+    [Batch::shipping_header(), ..self.shipping_rows(waived~, copies~, notes~)],
+  )
 }
 
 ///|

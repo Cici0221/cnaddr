@@ -7,11 +7,15 @@ import {
 }
 
 // Values
+pub fn csv_text(Array[Array[String]]) -> String
+
 pub fn extract(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Array[Address]
 
 pub fn former_records() -> Array[FormerName]
 
 pub fn lookup(StringView) -> Region?
+
+pub fn merge_parcels(Array[Entry], held? : (Entry) -> Holding, as_one? : Bool) -> Merged?
 
 pub fn parse(StringView, hints? : Map[String, String], gazetteer? : Gazetteer) -> Address
 
@@ -65,6 +69,8 @@ pub fn Batch::count(Self, Issue) -> Int32
 pub fn Batch::duplicates(Self) -> Array[Array[Entry]]
 pub fn Batch::former_names(Self) -> Array[(FormerName, Int32)]
 pub fn Batch::hub(Self) -> Hub?
+pub fn Batch::kuaidi100_header() -> Array[String]
+pub fn Batch::kuaidi100_rows(Self, waived? : (Entry, Issue) -> Bool, copies? : (Entry) -> Int32, notes? : (Entry) -> Array[String]) -> Array[Array[String]]
 pub fn Batch::modern(Self, Entry) -> Fix?
 pub fn Batch::read(Array[String], contacts? : Bool, hints? : Map[String, String], gazetteer? : Gazetteer) -> Self
 pub fn Batch::repeats(Self) -> Int32
@@ -75,6 +81,7 @@ pub fn Batch::shipping_rows(Self, waived? : (Entry, Issue) -> Bool, copies? : (E
 pub fn Batch::tally(Self, Level) -> Array[(Region, Int32)]
 pub fn Batch::to_csv(Self) -> String
 pub fn Batch::to_shipping_csv(Self, waived? : (Entry, Issue) -> Bool, copies? : (Entry) -> Int32, notes? : (Entry) -> Array[String]) -> String
+pub fn Batch::to_xlsx(Self, kuaidi100? : Bool, waived? : (Entry, Issue) -> Bool, copies? : (Entry) -> Int32, notes? : (Entry) -> Array[String]) -> Bytes
 pub fn Batch::with_issue(Self, Issue) -> Array[Entry]
 pub fn Batch::zones(Self) -> Array[(String, Int32)]
 
@@ -112,6 +119,7 @@ pub struct Entry {
   issues : Array[Issue]
 }
 pub fn Entry::leftover(Self) -> String
+pub fn Entry::rule(Self, Map[String, Rule], settled? : Bool) -> Rule?
 
 pub struct Fix {
   region : Region
@@ -132,6 +140,16 @@ pub fn Gazetteer::lookup(Self, StringView) -> Region?
 pub fn Gazetteer::places_in(Self, Region) -> Array[Region]
 pub fn Gazetteer::standard() -> Self
 pub fn Gazetteer::with_places(Self, Array[Place]) -> Self raise PlaceError
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct Holding {
+  copies : Int32
+  names : Array[String]
+  notes : Array[String]
+}
+pub fn Holding::is_single(Self) -> Bool
+pub fn Holding::remarks(Self, recipient~ : String?) -> Array[String]
+pub fn Holding::single() -> Self
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub struct Hub {
@@ -176,6 +194,13 @@ pub struct Mention {
   former : FormerName?
 }
 
+#derive(Eq, @debug.Debug)
+pub struct Merged {
+  keeper : Entry
+  dropped : Array[Entry]
+  holding : Holding
+}
+
 pub(all) struct Place {
   adcode : String
   name : String
@@ -204,6 +229,14 @@ pub fn Region::location(Self) -> Point?
 pub fn Region::parent(Self) -> Self?
 pub fn Region::path(Self) -> Array[Self]
 pub fn Region::zone(Self) -> String
+
+#derive(Eq, Hash, @debug.Debug, @json.ToJson)
+pub(all) enum Rule {
+  ExtraFee
+  NoDelivery
+}
+pub fn Rule::from_label(StringView) -> Self?
+pub fn Rule::label(Self) -> String
 
 // Type aliases
 

@@ -1,4 +1,9 @@
 import {
+  "Cici0221/cnaddr/xlsx",
   "moonbitlang/core/string",
   "moonbitlang/core/math",
 }
+
+import {
+  "moonbitlang/core/encoding/utf8",
+} for "test"

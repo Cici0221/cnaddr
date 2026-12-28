@@ -47,6 +47,11 @@ jobs:
         run: |
           moon test --target all --release
 
+      - name: test coverage of the library
+        shell: bash
+        run: |
+          tools/coverage.sh 95
+
       - name: compare with cpca reference results
         run: |
           moon run cmd/compare --release -- testdata/cpca_reference.tsv 3 94

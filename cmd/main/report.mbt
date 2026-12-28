@@ -17,13 +17,7 @@ fn render_report(batch : @cnaddr.Batch) -> String {
   )
   lines.push("")
   lines.push("需要留意的:")
-  let issues : Array[@cnaddr.Issue] = [
-    Unrecognized,
-    Ambiguous,
-    FormerName,
-    NoCounty,
-    NoDetail,
-  ]
+  let issues = @cnaddr.Issue::all()
   for issue in issues {
     let count = batch.count(issue)
     lines.push("  \{issue.label()}\t\{count}\t\{percent(count, total)}")
@@ -34,10 +28,15 @@ fn render_report(batch : @cnaddr.Batch) -> String {
   for group in groups[:groups.length().min(3)] {
     lines.push("    " + group.map(entry => entry.text).join("  ←→  "))
   }
-  if batch.oldest_name() is Some((entry, former)) {
-    lines.push(
-      "  最老的写法\t第 \{entry.line} 行的“\{former.name}”，这个名称在 \{former.until} 年停用",
-    )
+  let former = batch.former_names()
+  if !former.is_empty() {
+    let top = former[:former.length().min(5)]
+      .iter()
+      .map(pair => {
+        "\{pair.0.name}（\{pair.0.until} 年停用，\{pair.1} 条）"
+      })
+      .collect()
+    lines.push("  用得最多的旧地名\t" + top.join("、"))
   }
   let shared = batch.shared_phones()
   if !shared.is_empty() {

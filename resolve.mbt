@@ -590,6 +590,12 @@ fn reading_after_gap(
     // ("惠州市龙华镇沙迳惠州市骏力实业"), is not a step down, even when a
     // county once had the same name as its city.
     if current_name_end(source, i, current) is Some(end) {
+      // What follows the repeat at once is read as if nothing had
+      // separated it: 大理白族自治州某某大理白族自治州大理市.
+      let next = skip_separators(source.chars, end)
+      if best_reading(source, next, Some(current)) is Some(reading) {
+        return Some((next, reading))
+      }
       i = end
       continue
     }
@@ -617,6 +623,11 @@ fn Draft::read_run(self : Draft, source : Source, start : Int32) -> Int32 {
   for end = start {
     guard self.region is Some(current) else { break end }
     let next = skip_separators(source.chars, end)
+    // 惠州市惠州市惠城区: the city said twice, not the county-level 惠州市
+    // of before 1988.
+    if current_name_end(source, next, current) is Some(repeated) {
+      continue repeated
+    }
     if !source.is_deepest(current) {
       if former_prefecture(source, next, current) is Some(passed) {
         self.note_repeat(source, next, passed, current)

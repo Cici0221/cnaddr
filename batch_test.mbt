@@ -77,27 +77,18 @@ test "counts by region and by zone" {
 }
 
 ///|
-test "the oldest name in use" {
+test "the retired names in use" {
   let batch = @cnaddr.Batch::read([
     "重庆市开县人民路1号", "四川省万县市天城区", "杭州市西湖区",
+    "重庆开县开县汉丰镇",
   ])
-  guard batch.oldest_name() is Some((entry, former)) else { fail("none") }
-  inspect(entry.line, content="2")
-  inspect(
-    former.name,
-    content=(
-      #|万县市
-    ),
+  json_inspect(
+    batch.former_names().map(pair => "\{pair.0.name}\{pair.0.until}x\{pair.1}"),
+    content=["开县2016x2", "万县市1997x1", "天城区1997x1"],
   )
   inspect(
-    former.until,
-    content=(
-      #|1997
-    ),
-  )
-  inspect(
-    @cnaddr.Batch::read(["杭州市西湖区"]).oldest_name() is None,
-    content="true",
+    @cnaddr.Batch::read(["杭州市西湖区"]).former_names().length(),
+    content="0",
   )
 }
 
@@ -135,10 +126,10 @@ test "distances between regions" {
   assert_true(km > 1000.0 && km < 1150.0)
   inspect(beijing.distance_to(beijing).unwrap_or(-1.0), content="0")
   assert_eq(beijing.distance_to(shanghai), shanghai.distance_to(beijing))
-  // 两江新区 has no point of its own and is placed at 重庆.
+  // 两江新区 has no point of its own, so no distance is claimed for it.
   guard @cnaddr.lookup("500157") is Some(liangjiang) else { fail("no region") }
-  guard @cnaddr.lookup("500000") is Some(chongqing) else { fail("no region") }
-  assert_eq(liangjiang.location(), chongqing.location())
+  inspect(liangjiang.location() is None, content="true")
+  inspect(liangjiang.distance_to(beijing) is None, content="true")
 }
 
 ///|
@@ -190,4 +181,12 @@ test "a city said again is not an old county of the same name" {
     ),
   )
   inspect(address.uses_former_name(), content="false")
+  let twice = @cnaddr.parse("惠州市惠州市惠城区文昌一路7号")
+  inspect(twice.format(), content="广东省惠州市惠城区文昌一路7号")
+  inspect(twice.uses_former_name(), content="false")
+  // A name that really is retired still counts when it is said twice.
+  inspect(
+    @cnaddr.parse("重庆市开县开县人民路1号").uses_former_name(),
+    content="true",
+  )
 }

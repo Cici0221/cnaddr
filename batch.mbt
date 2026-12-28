@@ -1,5 +1,6 @@
 ///|
-/// Something about one address that a person may want to look at.
+/// Something about one address that a person may want to look at. More
+/// kinds may be added later; match with a wildcard arm.
 #derive(Debug, Eq, Hash, ToJson)
 pub(all) enum Issue {
   /// No region was recognized.
@@ -33,6 +34,47 @@ pub struct Entry {
 /// with each other and checked.
 pub struct Batch {
   entries : Array[Entry]
+  /// Whether the lines were read as delivery details.
+  contacts : Bool
+}
+
+///|
+/// Every kind of issue, in the order reports list them.
+pub fn Issue::all() -> Array[Issue] {
+  [Unrecognized, Ambiguous, FormerName, NoCounty, NoDetail]
+}
+
+///|
+/// The cities that have no counties below them, such as 东莞市 and 中山市.
+/// Looked up once here, because asking a region for its children goes
+/// through the whole table.
+let cities_without_counties : Set[String] = {
+  let with_counties : Set[String] = Set([])
+  for region in registry.regions {
+    if region.level is County {
+      with_counties.insert(region.adcode[0:4].to_owned())
+    }
+  }
+  let found : Set[String] = Set([])
+  for region in registry.regions {
+    if region.level is City &&
+      !with_counties.contains(region.adcode[0:4].to_owned()) {
+      found.insert(region.adcode)
+    }
+  }
+  found
+}
+
+///|
+/// Whether the region is as specific as an address gets before the
+/// street: a county or a township, or one of the few cities that have no
+/// counties, such as 东莞市.
+fn is_local(region : Region) -> Bool {
+  match region.level {
+    County | Town => true
+    City => cities_without_counties.contains(region.adcode)
+    Province => false
+  }
 }
 
 ///|
@@ -45,7 +87,7 @@ fn issues_of(address : Address) -> Array[Issue] {
   if address.uses_former_name() {
     issues.push(FormerName)
   }
-  if region.level is (Province | City) {
+  if !is_local(region) {
     issues.push(NoCounty)
   }
   if address.detail
@@ -80,7 +122,9 @@ pub fn Batch::read(
 ) -> Batch {
   let entries : Array[Entry] = []
   for i, line in lines {
-    let text = line.trim().to_owned()
+    // A byte order mark or a zero-width space is not part of an address.
+    let visible = String::from_iter(line.iter().filter(c => !is_invisible(c)))
+    let text = visible.trim().to_owned()
     if text == "" {
       continue
     }
@@ -101,7 +145,7 @@ pub fn Batch::read(
       issues: issues_of(contact.address),
     })
   }
-  { entries, }
+  { entries, contacts, }
 }
 
 ///|
@@ -207,23 +251,41 @@ pub fn Batch::zones(self : Batch) -> Array[(String, Int32)] {
 }
 
 ///|
+/// The letters, digits and characters of a detail, without spaces or the
+/// difference between full and half width. Punctuation goes too, except
+/// between two digits or letters, where it keeps 1-2号 apart from 12号.
+fn plain_detail(detail : String) -> String {
+  let out = StringBuilder()
+  let mut kept_last = false
+  let mut gap = false
+  for raw in detail {
+    let c = to_half_width(raw)
+    let word = is_ascii_letter(c) || is_ascii_digit(c)
+    if is_han(c) || word {
+      if gap && kept_last && word {
+        out.write_char('-')
+      }
+      out.write_char(c.to_ascii_lowercase())
+      kept_last = word
+      gap = false
+    } else if c != ' ' {
+      gap = true
+    }
+  }
+  out.to_string()
+}
+
+///|
 /// What two spellings of one place have in common: the county and the
-/// letters, digits and characters of the detail, without spaces,
-/// punctuation or the difference between full and half width. `None` when
-/// the address is too vague to compare.
+/// detail in plain form. `None` when the address is too vague to compare:
+/// no county, no detail, or a name that could be more than one region.
 fn place_key(address : Address) -> String? {
   guard address.region() is Some(region) else { return None }
-  if region.level is (Province | City) {
+  if !is_local(region) || address.is_ambiguous() {
     return None
   }
   let county = region.adcode[0:6].to_owned()
-  let detail : String = String::from_iter(
-    address.detail
-    .iter()
-    .map(to_half_width)
-    .filter(c => is_han(c) || is_ascii_letter(c) || is_ascii_digit(c))
-    .map(c => c.to_ascii_lowercase()),
-  )
+  let detail = plain_detail(address.detail)
   if detail == "" {
     None
   } else {
@@ -232,10 +294,50 @@ fn place_key(address : Address) -> String? {
 }
 
 ///|
+/// How the address itself was written: the names as they stand in the
+/// text, and the detail. Two entries with the same spelling differ at
+/// most in what stands beside the address, such as a name or a phone.
+fn spelling(address : Address) -> String {
+  let names = address.mentions.map(mention => mention.text).join("|")
+  "\{names}|\{address.detail}"
+}
+
+///|
+/// Whether text that matters stands before the first region name, as the
+/// building does in "3号楼 杭州市西湖区文三路". It is not part of `detail`,
+/// so two such entries cannot be told apart and are left out.
+fn leads_with_number(entry : Entry) -> Bool {
+  guard entry.contact.address.mentions is [first, ..] else { return false }
+  let before = entry.text.clamped_view(start=0, end=first.start)
+  before.iter().any(is_ascii_digit)
+}
+
+///|
+/// Splits a group whose entries name different townships: the same road
+/// and number in two townships of one county are two places. Entries
+/// without a township cannot be assigned and are dropped from such a group.
+fn by_township(group : Array[Entry]) -> Array[Array[Entry]] {
+  let towns : Map[String, Array[Entry]] = Map([])
+  for entry in group {
+    if entry.contact.address.town is Some(town) {
+      match towns.get(town.adcode) {
+        Some(same) => same.push(entry)
+        None => towns[town.adcode] = [entry]
+      }
+    }
+  }
+  if towns.length() <= 1 {
+    [group]
+  } else {
+    towns.values().collect()
+  }
+}
+
+///|
 /// Groups of entries that name the same place in different words: one
-/// writes 开县 and another 开州区, or one leaves out the province. Lines
-/// that are the same character for character are not what this looks for;
-/// see `repeats`. Largest group first.
+/// writes 开县 and another 开州区, or one leaves out the province. Entries
+/// whose addresses are written the same are not what this looks for; see
+/// `repeats`. Largest group first.
 ///
 /// ```mbt check
 /// test {
@@ -250,6 +352,9 @@ fn place_key(address : Address) -> String? {
 pub fn Batch::same_place(self : Batch) -> Array[Array[Entry]] {
   let groups : Map[String, Array[Entry]] = Map([])
   for entry in self.entries {
+    if !self.contacts && leads_with_number(entry) {
+      continue
+    }
     if place_key(entry.contact.address) is Some(key) {
       match groups.get(key) {
         Some(group) => group.push(entry)
@@ -257,10 +362,15 @@ pub fn Batch::same_place(self : Batch) -> Array[Array[Entry]] {
       }
     }
   }
-  let found : Array[Array[Entry]] = groups
-    .values()
-    .filter(group => group.iter().any(entry => entry.text != group[0].text))
-    .collect()
+  let found : Array[Array[Entry]] = []
+  for group in groups.values() {
+    for part in by_township(group) {
+      let first = spelling(part[0].contact.address)
+      if part.iter().any(entry => spelling(entry.contact.address) != first) {
+        found.push(part)
+      }
+    }
+  }
   found.sort_by((a, b) => b.length().compare(a.length()))
   found
 }
@@ -289,21 +399,30 @@ pub fn Batch::shared_phones(self : Batch) -> Array[(String, Array[Entry])] {
   for entry in self.entries {
     for phone in entry.contact.phones {
       match by_phone.get(phone) {
+        // Entries come in line order, so a line that has the number
+        // twice can only be the last one added.
         Some(group) =>
-          if !group.any(other => other.line == entry.line) {
+          if group[group.length() - 1].line != entry.line {
             group.push(entry)
           }
         None => by_phone[phone] = [entry]
       }
     }
   }
+  // Where the entry is, as far as it says: also set for an address that
+  // names only a city, which `place_key` does not compare.
+  let whereabouts = (address : Address) => {
+    let code = address.adcode().unwrap_or("")
+    "\{code}|\{plain_detail(address.detail)}"
+  }
   let differs = (group : Array[Entry]) => {
     let first = group[0].contact
+    let named : Array[String] = group.filter_map(entry => entry.contact.name)
+    named.iter().any(name => name != named[0]) ||
     group
     .iter()
     .any(entry => {
-      entry.contact.name != first.name ||
-      place_key(entry.contact.address) != place_key(first.address)
+      whereabouts(entry.contact.address) != whereabouts(first.address)
     })
   }
   let found : Array[(String, Array[Entry])] = by_phone
@@ -315,22 +434,35 @@ pub fn Batch::shared_phones(self : Batch) -> Array[(String, Array[Entry])] {
 }
 
 ///|
-/// The entry written with the name that went out of use the longest ago,
-/// with that name.
-pub fn Batch::oldest_name(self : Batch) -> (Entry, FormerName)? {
-  let mut oldest : (Entry, FormerName)? = None
+/// The retired names the batch is written with, and how many entries use
+/// each, most used first. A name used once may be a misreading; the ones
+/// at the top are what people really still write.
+///
+/// ```mbt check
+/// test {
+///   let batch = @cnaddr.Batch::read([
+///     "上海市卢湾区淮海中路1号", "上海卢湾区建国西路2号", "重庆市开县人民路1号",
+///   ])
+///   let used = batch.former_names()
+///   inspect(used[0].0.name, content="卢湾区")
+///   inspect(used[0].0.until, content="2011")
+///   inspect(used[0].1, content="2")
+/// }
+/// ```
+pub fn Batch::former_names(self : Batch) -> Array[(FormerName, Int32)] {
+  let counts : Map[String, (FormerName, Int32)] = Map([])
   for entry in self.entries {
+    let seen_here : Set[String] = Set([])
     for mention in entry.contact.address.mentions {
-      if mention.former is Some(former) {
-        let earlier = match oldest {
-          Some((_, known)) => former.until < known.until
-          None => true
-        }
-        if earlier {
-          oldest = Some((entry, former))
-        }
+      guard mention.former is Some(former) else { continue }
+      let key = "\{former.adcode}|\{former.name}"
+      if seen_here.contains(key) {
+        continue
       }
+      seen_here.insert(key)
+      let seen = counts.get(key).map(pair => pair.1).unwrap_or(0)
+      counts[key] = (former, seen + 1)
     }
   }
-  oldest
+  ranked(counts)
 }

@@ -56,11 +56,12 @@ pub fn Address::uses_former_name(Self) -> Bool
 
 pub struct Batch {
   entries : Array[Entry]
+  contacts : Bool
 }
 pub fn Batch::clean(Self) -> Array[Entry]
 pub fn Batch::count(Self, Issue) -> Int32
+pub fn Batch::former_names(Self) -> Array[(FormerName, Int32)]
 pub fn Batch::hub(Self) -> Hub?
-pub fn Batch::oldest_name(Self) -> (Entry, FormerName)?
 pub fn Batch::read(Array[String], contacts? : Bool, hints? : Map[String, String], gazetteer? : Gazetteer) -> Self
 pub fn Batch::repeats(Self) -> Int32
 pub fn Batch::same_place(Self) -> Array[Array[Entry]]
@@ -121,6 +122,7 @@ pub fn Gazetteer::with_places(Self, Array[Place]) -> Self raise PlaceError
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub struct Hub {
   city : Region
+  at : Point
   mean_km : Double
   farthest : Entry
   farthest_km : Double
@@ -135,6 +137,7 @@ pub(all) enum Issue {
   NoCounty
   NoDetail
 }
+pub fn Issue::all() -> Array[Self]
 pub fn Issue::label(Self) -> String
 
 #derive(Compare, Eq, Hash, @debug.Debug, @json.ToJson)
@@ -160,6 +163,12 @@ pub(all) struct Place {
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Point {
+  longitude : Double
+  latitude : Double
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
 pub struct Region {
   adcode : String
   name : String
@@ -172,7 +181,7 @@ pub fn Region::children(Self) -> Array[Self]
 pub fn Region::distance_to(Self, Self) -> Double?
 pub fn Region::former_names(Self) -> Array[FormerName]
 pub fn Region::full_name(Self) -> String
-pub fn Region::location(Self) -> (Double, Double)?
+pub fn Region::location(Self) -> Point?
 pub fn Region::parent(Self) -> Self?
 pub fn Region::path(Self) -> Array[Self]
 pub fn Region::zone(Self) -> String

@@ -23,11 +23,31 @@ fn great_circle_km(from : (Double, Double), to : (Double, Double)) -> Double {
 }
 
 ///|
-/// Longitude and latitude of the region's representative point. A region
-/// the data has no point for, such as a township or a district set up
-/// after the coordinates were collected, is placed at its nearest parent
-/// that has one.
-pub fn Region::location(self : Region) -> (Double, Double)? {
+/// A point on the map, in degrees. The coordinates come from the table of
+/// cpca, which does not say which datum they are in; they are good for
+/// distances between cities, not for finding a door.
+#derive(Debug, Eq, ToJson)
+pub struct Point {
+  longitude : Double
+  latitude : Double
+}
+
+///|
+/// The representative point of the region, when the data has one of its
+/// own. Townships have none, nor do the districts set up after the
+/// coordinates were collected.
+pub fn Region::location(self : Region) -> Point? {
+  match self {
+    { longitude: Some(longitude), latitude: Some(latitude), .. } =>
+      Some({ longitude, latitude, })
+    _ => None
+  }
+}
+
+///|
+/// Where to put the region on a map: its own point, or else the point of
+/// the nearest region above it that has one.
+fn Region::placed_at(self : Region) -> (Double, Double)? {
   for region = Some(self) {
     match region {
       None => break None
@@ -40,8 +60,8 @@ pub fn Region::location(self : Region) -> (Double, Double)? {
 
 ///|
 /// Straight-line distance over the Earth's surface between the
-/// representative points of two regions, in kilometres. `None` when either
-/// cannot be placed.
+/// representative points of two regions, in kilometres. `None` when
+/// either has no point of its own; see `Region::location`.
 ///
 /// ```mbt check
 /// test {
@@ -53,7 +73,13 @@ pub fn Region::location(self : Region) -> (Double, Double)? {
 /// ```
 pub fn Region::distance_to(self : Region, other : Region) -> Double? {
   match (self.location(), other.location()) {
-    (Some(from), Some(to)) => Some(great_circle_km(from, to))
+    (Some(from), Some(to)) =>
+      Some(
+        great_circle_km(
+          (from.longitude, from.latitude),
+          (to.longitude, to.latitude),
+        ),
+      )
     _ => None
   }
 }

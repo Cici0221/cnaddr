@@ -3,8 +3,12 @@
 #derive(Debug, Eq, ToJson)
 pub struct Hub {
   /// The city, among those the batch has addresses in, with the smallest
-  /// total distance to all addresses.
+  /// total distance to all addresses. For 北京 and the like this is the
+  /// province-level region, and for a city that answers straight to its
+  /// province, such as 仙桃市, the county-level one.
   city : Region
+  /// The point the distances are measured from.
+  at : Point
   /// Mean straight-line distance from the city to an address, in
   /// kilometres.
   mean_km : Double
@@ -23,14 +27,17 @@ fn city_of(address : Address) -> Region? {
     { city: Some(city), .. } => Some(city)
     { province: Some(province), .. } if is_municipality(province) =>
       Some(province)
+    // 仙桃市, 济源市 and the like answer straight to their province.
+    { county: Some(county), .. } => Some(county)
     _ => None
   }
 }
 
 ///|
-/// 北京, 天津, 上海 and 重庆: provinces that are one city.
+/// 北京, 天津, 上海 and 重庆, and 香港 and 澳门: provinces that are one city.
 fn is_municipality(province : Region) -> Bool {
-  province.adcode is ("110000" | "120000" | "310000" | "500000")
+  province.adcode
+  is ("110000" | "120000" | "310000" | "500000" | "810000" | "820000")
 }
 
 ///|
@@ -57,11 +64,16 @@ pub fn Batch::hub(self : Batch) -> Hub? {
   for entry in self.entries {
     let address = entry.contact.address
     guard address.region() is Some(region) else { continue }
-    guard region.location() is Some(point) else { continue }
+    // An address that names only a province says too little about where
+    // it is to be counted.
+    if region.level is Province && !is_municipality(region) {
+      continue
+    }
+    guard region.placed_at() is Some(point) else { continue }
     placed.push((entry, point))
     let seen = points.get(region.adcode).map(pair => pair.1).unwrap_or(0)
     points[region.adcode] = (point, seen + 1)
-    if city_of(address) is Some(city) && city.location() is Some(at) {
+    if city_of(address) is Some(city) && city.placed_at() is Some(at) {
       candidates[city.adcode] = (city, at)
     }
   }
@@ -89,6 +101,7 @@ pub fn Batch::hub(self : Batch) -> Hub? {
   }
   Some({
     city,
+    at: { longitude: at.0, latitude: at.1, },
     mean_km: total / placed.length().to_double(),
     farthest,
     farthest_km,
@@ -111,7 +124,15 @@ pub fn Issue::label(self : Issue) -> String {
 ///|
 /// One field of a CSV row, quoted when it has a comma, a quote or a line
 /// break in it.
+///
+/// A field that begins with `=`, `+`, `-` or `@` would be run as a formula
+/// by a spreadsheet, whatever the quoting, so it is given a leading
+/// apostrophe, which spreadsheets take as "this is text".
 fn csv_field(text : String) -> String {
+  let text = match text.get_char(0) {
+    Some('=' | '+' | '-' | '@' | '\t' | '\r') => "'\{text}"
+    _ => text
+  }
   if text.iter().any(c => c is (',' | '"' | '\n' | '\r')) {
     let escaped = text.replace_all(old="\"", new="\"\"")
     "\"\{escaped}\""
@@ -126,7 +147,9 @@ const CSV_HEADER : String = "行号,原文,姓名,电话,邮编,省,市,区县,�
 ///|
 /// The batch as a CSV table, one row per entry under a header row: the
 /// original line, the regions and their code, the detail taken apart, and
-/// the issues. Rows end with a line feed.
+/// the issues. Rows end with a line feed. Fields that a spreadsheet would
+/// take for a formula, such as a detail of "-1楼", begin with an
+/// apostrophe.
 pub fn Batch::to_csv(self : Batch) -> String {
   let out = StringBuilder()
   out.write_string(CSV_HEADER)

@@ -443,15 +443,66 @@ fn Fit::beats(self : Fit, other : Fit) -> Bool {
 }
 
 ///|
-/// The most characters of a remark before an address.
-const LONGEST_REMARK : Int32 = 8
+/// The most parts that may be remarks before the address.
+const MOST_REMARKS : Int32 = 4
 
 ///|
-/// Whether a part can be a remark before the address, such as 重庆火锅底料
-/// or 深圳分公司地址: short, and without a digit.
+/// The most characters of a remark before an address.
+const LONGEST_REMARK : Int32 = 16
+
+///|
+/// What follows a number in an address: 89号, 3栋, 2单元, 501室.
+const AFTER_HOUSE_NUMBER : String = "号栋幢楼室弄层座单#"
+
+///|
+/// Whether a part can be a remark before the address, such as 重庆火锅底料,
+/// 深圳分公司地址 or 新疆大枣2箱: not long, and without a number of the
+/// kind addresses have. A part with a house number is an address of its
+/// own, and of two addresses in one text the first is the one that is
+/// read.
 fn is_remark(part : Array[Char]) -> Bool {
-  part.length() <= LONGEST_REMARK &&
-  !part.iter().any(c => is_ascii_digit(to_half_width(c)))
+  if part.length() > LONGEST_REMARK {
+    return false
+  }
+  for i, c in part {
+    if is_ascii_digit(to_half_width(c)) &&
+      part.get(i + 1) is Some(next) &&
+      AFTER_HOUSE_NUMBER.contains_char(next) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Words and characters that the rest of an address is made of and a
+/// remark about goods or people is not. Single characters such as 园 or
+/// 镇 are left out: 新疆果园直发 and 云南古镇鲜花饼 are goods.
+let address_words : Array[Array[Char]] = "高新区|开发区|工业园|软件园|科技园|产业园|大厦|广场|花园|大道|路|街|巷|号|栋|弄|组"
+  .split("|")
+  .map(word => word.to_array())
+  .collect()
+
+///|
+/// Whether text that follows a place name goes on as an address does.
+fn reads_on_as_address(detail : String) -> Bool {
+  let chars = detail.to_array()
+  for at in 0..<chars.length() {
+    if address_words.iter().any(word => word_at(chars, at, word)) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Whether a name is written out with what it is, as 昆山市 or 浦东新区
+/// are and 昆山 or 重庆 are not. A remark is named after the short form
+/// ("重庆火锅底料", "深圳分公司"); the full form begins an address.
+fn is_written_out(name : String) -> Bool {
+  let chars = name.to_array()
+  chars.length() >= 3 &&
+  chars.last() is Some('省' | '市' | '区' | '县' | '旗' | '州' | '盟')
 }
 
 ///|
@@ -462,25 +513,41 @@ fn is_remark(part : Array[Char]) -> Bool {
 /// one that can stand first: a province or a city, a name written out
 /// with 市 or 县, or a place inside one that an earlier part names. A
 /// district alone, as 新城区 after "徐州市", belongs to what came before.
-/// And the earlier parts must be remarks: not a place name by itself,
-/// which begins the address ("上海市" + "淮海中路333号…"), and not a road
-/// or a township.
+/// And the earlier parts must be remarks, not the start of an address:
+/// not a place name by itself ("上海市" + "淮海中路333号…"), not one that
+/// opens with a name written out in full or reads on as an address does,
+/// and not a road or a township.
 fn may_start_at(
   earlier : ArrayView[Array[Char]],
+  written : String,
   later : Address,
   hints : Map[String, String],
   gazetteer : Gazetteer,
 ) -> Bool {
-  guard later.mentions is [head, ..] && head.start == 0 else { return false }
+  guard later.mentions is [head, ..] else { return false }
+  // The country may come first: 中国福建福州市.
+  let opens = head.start == 0 ||
+    (head.start == 2 && written.has_prefix("中国"))
+  guard opens else { return false }
   guard later.region() is Some(region) else { return false }
   let mut inside = false
   for part in earlier {
     let read = parse(String::from_iter(part.iter()), hints~, gazetteer~)
     if read.region() is Some(place) && region.belongs_to(place) {
       inside = true
-      if read.detail == "" {
-        return false
-      }
+    }
+    // A part that is a place name and nothing else begins the address,
+    // wherever the later part lies: "四川省成都市" before a 北京 address.
+    if read.region() is Some(_) && read.detail == "" {
+      return false
+    }
+    // So does a part that opens with a name written out in full, or with
+    // a place name and goes on to a park, a road or a building:
+    // 昆山市花桥国际商务中心, 苏州高新区苏高新软件园.
+    if read.mentions is [first, ..] &&
+      first.start == 0 &&
+      (is_written_out(first.text) || reads_on_as_address(read.detail)) {
+      return false
     }
     if part.last()
       is Some('路' | '街' | '道' | '巷' | '弄' | '镇' | '乡' | '村') {
@@ -517,21 +584,17 @@ fn read_address(
   let mut best = (0, first)
   if Fit::of(first) is Some(fit) {
     let mut top = fit
-    for i in 1..<parts.length() {
-      // Only a short remark may be passed over. A part with a number in
-      // it, or a long one, is an address of its own, and of two
-      // addresses in one text the first is the one that is read.
+    // Remarks are few; beyond some parts the text is not delivery details.
+    for i in 1..<parts.length().min(MOST_REMARKS + 1) {
+      // Only a remark may be passed over.
       if !is_remark(parts[i - 1]) {
         break
       }
-      let from_here = parse(
-        join_parts(parts[i:].to_owned()),
-        hints~,
-        gazetteer~,
-      )
+      let written = join_parts(parts[i:].to_owned())
+      let from_here = parse(written, hints~, gazetteer~)
       if Fit::of(from_here) is Some(fit) &&
         fit.beats(top) &&
-        may_start_at(parts[:i], from_here, hints, gazetteer) {
+        may_start_at(parts[:i], written, from_here, hints, gazetteer) {
         top = fit
         best = (i, from_here)
       }
@@ -540,8 +603,9 @@ fn read_address(
   let (start, address) = best
   let written = join_parts(parts[start:].to_owned())
   let earlier = parts[:start].map(part => String::from_iter(part.iter()))
+  // The country before the province is no remark.
   let before = [..earlier, text_before(written, address)].filter(text => {
-    text != ""
+    text != "" && text != "中国"
   })
   (before.join(" "), address)
 }

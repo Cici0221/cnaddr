@@ -94,11 +94,19 @@ priv struct Choice {
 /// then the other meanings of the name. A retired meaning that merely
 /// contains the chosen region, as the old prefecture 巢湖市 contains today's
 /// county-level 巢湖市, is not a different place and is left out.
-fn Choice::alternatives(self : Choice) -> Array[Region] {
+fn Choice::alternatives(self : Choice, keep_retired~ : Bool) -> Array[Region] {
   let found = self.parts.copy()
   for other in self.others {
     let contains_choice = other.former is Some(_) &&
       self.region.belongs_to(other.region)
+    // Nor is a retired meaning inside the chosen region in force: 廊坊市
+    // is the city, although a county-level 廊坊市 once lay where 安次区 is.
+    let inside_choice = other.former is Some(_) &&
+      self.former is None &&
+      other.region.belongs_to(self.region)
+    if inside_choice && !keep_retired {
+      continue
+    }
     // A town is not another meaning of a name read as a county or city.
     let below = other.region.level is Town && !(self.region.level is Town)
     if !contains_choice &&
@@ -441,10 +449,15 @@ fn former_prefecture(
     // today it is the prefecture in force, not the record of the old code.
     // (巢湖市 is different: the prefecture is gone, and the name now
     // belongs to a county-level city.)
+    // It must also be what the next name belongs to. 伊犁州 looks after
+    // 塔城地区 as well, and "伊犁哈萨克自治州塔城地区乌苏市" goes on through
+    // the old record as before.
+    let next = skip_separators(source.chars, found.end)
     let in_force = found.entries.any(entry => {
       entry.former is None &&
       entry.region.level is City &&
-      entry.region.belongs_to(current)
+      entry.region.belongs_to(current) &&
+      best_reading(source, next, Some(entry.region)) is Some(_)
     })
     if in_force {
       continue
@@ -482,7 +495,11 @@ fn Draft::accept(
     former: reading.choice.former,
   })
   self.region = Some(reading.choice.region)
-  self.alternatives = reading.choice.alternatives()
+  // After a retired name the text is an old one, and a retired meaning
+  // of the next name is as likely as the one in force: in 淮阴市淮安市
+  // the second is the county-level city of then, today's 淮安区.
+  let old_text = self.mentions.any(mention => mention.former is Some(_))
+  self.alternatives = reading.choice.alternatives(keep_retired=old_text)
 }
 
 ///|

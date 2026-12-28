@@ -90,6 +90,67 @@ fn has_broken_phone(text : String) -> Bool {
 }
 
 ///|
+/// The numbers in the text before an address that are not house
+/// numbers: the 2 of "新疆大枣2箱", the dates of "3月5日前". They stand in
+/// the notes of the table and need no one's attention. A number before
+/// 号, 栋 or 单元 is part of where the parcel goes and written in the
+/// wrong place.
+fn accounted_before(before : String) -> String {
+  let chars = before.to_array()
+  let out = StringBuilder()
+  let mut at = 0
+  while at < chars.length() {
+    if !is_ascii_digit(to_half_width(chars[at])) {
+      at += 1
+      continue
+    }
+    let start = at
+    while at < chars.length() && is_ascii_digit(to_half_width(chars[at])) {
+      at += 1
+    }
+    let locates = match chars.get(at) {
+      Some(c) => "号栋幢楼室弄层座单#".contains_char(c)
+      None => false
+    }
+    if !locates {
+      out.write_string(text_of(chars[start:at]))
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// Whether the text has a second number that is a mobile number with
+/// digits missing or too many, standing by itself: after a space, a
+/// slash or a comma, and before the end or another of them. Stricter
+/// than `has_broken_phone`, because the line already has a phone number
+/// and what remains is mostly room numbers and order numbers.
+fn has_broken_second_phone(text : String) -> Bool {
+  let chars : Array[Char] = text.iter().map(to_half_width).collect()
+  let apart = (i : Int32) => {
+    match chars.get(i) {
+      None => true
+      Some(c) => c is (' ' | '/' | ',' | '，' | '、' | ';' | '；' | '\t')
+    }
+  }
+  let mut at = 0
+  while at < chars.length() {
+    if !is_ascii_digit(chars[at]) {
+      at += 1
+      continue
+    }
+    let start = at
+    while at < chars.length() && is_ascii_digit(chars[at]) {
+      at += 1
+    }
+    if apart(start - 1) && apart(at) && is_broken_mobile(chars[start:at]) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// The digits of the line that went into neither a phone number, the
 /// postcode nor the detail of the address, sorted. A building written
 /// before the city leaves its number here, and so does an order number.
@@ -108,6 +169,7 @@ fn stray_digits(text : String, contact : Contact) -> String {
   contact.phones.each(phone => count(phone, -1))
   count(contact.postcode.unwrap_or(""), -1)
   count(contact.address.detail, -1)
+  count(accounted_before(contact.before), -1)
   let out = StringBuilder()
   for digit in 0..<10 {
     for _ in 0..<counts[digit] {
@@ -131,7 +193,10 @@ fn contact_issues(text : String, contact : Contact) -> Array[Issue] {
   }
   if contact.phones.is_empty() {
     issues.push(if has_broken_phone(text) { BadPhone } else { NoPhone })
-  } else if contact.phones.iter().any(is_suspicious) {
+  } else if contact.phones.iter().any(is_suspicious) ||
+    // A second number written wrongly is read as part of the address:
+    // 文三路1号 13800138000/139001390.
+    has_broken_second_phone(text) {
     issues.push(BadPhone)
   }
   if !issues.contains(BadPhone) && stray_digits(text, contact) != "" {
@@ -236,8 +301,10 @@ fn Batch::fix(
   region : Region,
   settled : (Entry) -> Bool,
 ) -> Fix? {
-  for skip in 0..<MOST_SKIPPED {
-    guard with_region(entry, region, skip) is Some(line) else { break }
+  // The last occurrence first: the address comes after the notes.
+  for back in 0..<MOST_SKIPPED {
+    let skip = MOST_SKIPPED - 1 - back
+    guard with_region(entry, region, skip) is Some(line) else { continue }
     guard read_entry(
         entry.line,
         line,

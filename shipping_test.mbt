@@ -575,7 +575,9 @@ test "a fix finds the address behind a note with the same name" {
   )
   inspect(
     batch.choices(entry).get(0).map(fix => fix.line).unwrap_or("-"),
-    content="朝阳区客户 张三 13800138000 北京市朝阳区建国路89号",
+    // 朝阳区 is written out in full, so the note is read as where the
+    // address begins, and the city is put there.
+    content="北京市朝阳区客户 张三 13800138000 朝阳区建国路89号",
   )
 }
 
@@ -595,4 +597,138 @@ test "only words to the courier are ignored when comparing parcels" {
   inspect(groups("东门", "西门"), content="0")
   inspect(groups("财务部", "人事部"), content="0")
   inspect(groups("苹果", "香蕉"), content="0")
+}
+
+///|
+test "longer remarks, remarks with a count, and a wrong second number" {
+  let read = (text : String) => {
+    let contact = @cnaddr.parse_contact(text)
+    "\{contact.before} | \{contact.address.format()}"
+  }
+  inspect(
+    read(
+      "新疆大枣2箱 张三 13800138000 新疆乌鲁木齐市天山区解放路1号",
+    ),
+    content="新疆大枣2箱 | 新疆维吾尔自治区乌鲁木齐市天山区解放路1号",
+  )
+  inspect(
+    read(
+      "上海分公司同事代收的包裹 张三 13800138000 北京市朝阳区建国路89号",
+    ),
+    content="上海分公司同事代收的包裹 | 北京市朝阳区建国路89号",
+  )
+  // A part with a house number is an address, not a remark.
+  inspect(
+    read(
+      "上海市淮海中路333号 张三 13800138000 北京市朝阳区建国路89号",
+    ),
+    content=" | 上海市淮海中路333号北京市朝阳区建国路89号",
+  )
+  let issues = (text : String) => one(text).1.issues.map(issue => issue.label())
+  json_inspect(
+    issues("张三 杭州市西湖区文三路1号 13800138000/139001390"),
+    content=["电话可疑"],
+  )
+  json_inspect(
+    issues("张三 13800138000 杭州市西湖区文三路1号1单元1301"),
+    content=[],
+  )
+}
+
+///|
+test "today's name of an old prefecture is not ambiguous" {
+  inspect(
+    @cnaddr.parse("河北省廊坊市广阳路1号").is_ambiguous(),
+    content="false",
+  )
+  let (batch, entry) = one(
+    "张三 13800138000 河北省廊坊地区广阳路1号",
+  )
+  inspect(
+    batch.modern(entry).map(fix => fix.line).unwrap_or("-"),
+    content="张三 13800138000 河北省廊坊市广阳路1号",
+  )
+}
+
+///|
+test "the first of two addresses is the one that is read" {
+  let read = (text : String) => {
+    let contact = @cnaddr.parse_contact(text)
+    contact.address.region().map(r => r.full_name()).unwrap_or("-")
+  }
+  let t = "张三 13800138000"
+  inspect(
+    read(
+      "昆山市花桥国际商务中心 \{t} 上海市徐汇区虹漕路461号",
+    ),
+    content="江苏省苏州市昆山市",
+  )
+  inspect(
+    read(
+      "浦东新区陆家嘴环球金融中心 \{t} 北京市朝阳区建国路89号",
+    ),
+    content="上海市浦东新区",
+  )
+  inspect(
+    read(
+      "江阴市人民医院住院部 \{t} 江苏省南京市鼓楼区湖南路1号",
+    ),
+    content="江苏省无锡市江阴市",
+  )
+  inspect(
+    read("四川省成都市 \{t} 北京市朝阳区建国路89号"),
+    content="四川省成都市",
+  )
+  inspect(
+    read(
+      "苏州高新区苏高新软件园 \{t} 浙江杭州西湖区西溪路525号",
+    ),
+    content="江苏省苏州市",
+  )
+  // Goods named after a place are remarks.
+  for
+    goods in [
+      "新疆果园直发", "云南古镇鲜花饼", "杭州楼外楼醋鱼", "五常大米10kg",
+    ] {
+    inspect(
+      read("\{goods} \{t} 江苏省南京市鼓楼区湖南路1号"),
+      content="江苏省南京市鼓楼区",
+    )
+  }
+}
+
+///|
+test "room numbers and order numbers are not second phone numbers" {
+  let issues = (text : String) => one(text).1.issues.map(issue => issue.label())
+  let a = "张三 13800138000 杭州市西湖区文三路1号"
+  for
+    tail in [
+      "16-2-1601-02", "1501-1502-1503室", "18栋1801-1802-1803", "订单号1712345678901",
+      "微信1390013900",
+    ] {
+    json_inspect(issues("\{a}\{tail}"), content=[])
+  }
+  json_inspect(
+    issues(
+      "新疆大枣2箱 张三 13800138000 新疆乌鲁木齐市天山区解放路1号",
+    ),
+    content=[],
+  )
+  json_inspect(
+    issues("3号楼 张三 13800138000 杭州市西湖区文三路1号"),
+    content=["有没用上的数字"],
+  )
+}
+
+///|
+test "old texts keep their old meanings, and 伊犁 its two prefectures" {
+  let address = @cnaddr.parse("江苏省淮阴市淮安市镇淮楼路1号")
+  json_inspect(address.alternatives.map(r => r.name), content=["淮安区"])
+  let address = @cnaddr.parse(
+    "新疆伊犁哈萨克自治州塔城地区乌苏市1号",
+  )
+  inspect(
+    address.format(),
+    content="新疆维吾尔自治区塔城地区乌苏市1号",
+  )
 }
